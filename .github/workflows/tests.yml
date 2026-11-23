@@ -1,0 +1,45 @@
+# CPU-only checks: install the pinned dependencies and run the tests on a
+# runner with no GPU, no audio device and none of the assistant programs.
+# One job leaves PortAudio out, so the "what is missing" messages are tested
+# both with and without it. No models are downloaded; the speech test skips.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+        portaudio: [true]
+        include:
+          - python: "3.12"
+            portaudio: false
+    name: python ${{ matrix.python }}${{ matrix.portaudio && '' || ', no PortAudio' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: PortAudio
+        if: matrix.portaudio
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2
+      - name: Install
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+      - name: Commands that need no audio
+        run: |
+          python mcbeak.py --help
+          python mcbeak.py team
+          python mcbeak.py settings
+          python mcbeak.py transcript --log tests/fixtures/cpu_listener_log.txt --format txt
+      - name: Portable content
+        run: scripts/check_portable.sh
