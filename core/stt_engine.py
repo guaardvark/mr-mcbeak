@@ -176,7 +176,7 @@ class STTEngine:
                        "speech recognition runs on the CPU. Set stt.device: cpu in your settings file.")
             elif str(self.device).lower() in ("cuda", "auto") and cuda_devices() > 0:
                 why = (f"The GPU could not run Whisper ({err}); speech recognition runs on the CPU. "
-                       "Install the CUDA 12 cuBLAS and cuDNN 9 libraries, or set stt.device: cpu in your settings file.")
+                       "Install the CUDA 12 libraries (libcublas.so.12), or set stt.device: cpu in your settings file.")
             else:
                 why = (f"stt.compute_type {self.compute_type} does not work on this machine ({err}); using int8 "
                        "on the CPU. Set stt.compute_type: int8 in your settings file.")
