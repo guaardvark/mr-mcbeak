@@ -12,7 +12,8 @@ It needs Linux with Python 3.11, 3.12 or 3.13 and its venv module, the
 PortAudio library (microphone and speakers), wget or curl, about 3 GB of disk
 for the models, and the command-line program of each assistant you want on
 the team, installed and signed in (see "The team"). No GPU is needed (see "No
-NVIDIA GPU"). On Debian 12 or Ubuntu 24.04:
+NVIDIA GPU"). On Debian 12 or Ubuntu 24.04 (on Ubuntu 22.04, whose Python is
+3.10, add `python3.11 python3.11-venv`):
 
 ```
 sudo apt install python3 python3-venv libportaudio2 wget git
@@ -37,8 +38,8 @@ mcbeak transcript     # the last session as a who-said-what script; see "Transcr
 mcbeak settings       # your settings file and the settings in effect; see "Config"
 ```
 
-`./setup.sh` downloads about 2.6 GB once (see "Models") and can be run again
-at any time. When `~/.local/bin` is not on your PATH it says how to add it;
+`./setup.sh` downloads about 2.6 GB of models once (see "Models") and about
+160 MB of Python packages, and can be run again at any time. When `~/.local/bin` is not on your PATH it says how to add it;
 until then `./run.sh` works in place of `mcbeak`. Without a microphone,
 speakers or PortAudio, the commands that listen or speak say what is missing
 and stop; `team`, `settings`, `transcript`, `--cli` and `--doctor` still work.

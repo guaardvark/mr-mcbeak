@@ -187,7 +187,9 @@ class SpeechOnTheCpu(unittest.TestCase):
         from piper import PiperVoice, SynthesisConfig
         import mcbeak
         voice = PiperVoice.load(str(voice_file))
-        chunks = list(voice.synthesize("Hey team, everybody ready?", syn_config=SynthesisConfig(speaker_id=430)))
+        # Noise off, so the same audio comes out every run
+        chunks = list(voice.synthesize("Hey team, everybody ready?", syn_config=SynthesisConfig(
+            speaker_id=430, noise_scale=0.0, noise_w_scale=0.0)))
         audio = np.concatenate([c.audio_float_array for c in chunks])
         at = np.arange(0, len(audio), chunks[0].sample_rate / 16000.0)
         audio = np.interp(at, np.arange(len(audio)), audio).astype(np.float32)

@@ -46,7 +46,7 @@ if [ ! -x "$VENV_DIR/bin/python" ]; then
     if [ -z "$PYTHON_CMD" ]; then
         echo "❌ Mr. McBeak needs Python 3.11, 3.12 or 3.13, and none was found" \
              "(python3 is $(python3 --version 2>&1 || echo missing))." >&2
-        echo "   Debian/Ubuntu: sudo apt install python3.12 python3.12-venv (or python3.11 python3.11-venv), then run ./setup.sh again." >&2
+        echo "   Ubuntu 22.04: sudo apt install python3.11 python3.11-venv; elsewhere install Python 3.12 with its venv module; then run ./setup.sh again." >&2
         exit 1
     fi
     echo "📦 Creating an isolated Python virtual environment at $VENV_DIR with $PYTHON_CMD ($("$PYTHON_CMD" --version))..."
