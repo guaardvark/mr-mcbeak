@@ -107,14 +107,31 @@ class StrangerMachine(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("00:00:10,000 -->", out.read_text(encoding="utf-8"))
 
+    def test_transcript_export_from_a_real_cpu_session(self):
+        # tests/fixtures/cpu_listener_log.txt is the log of a real listener run on a
+        # machine with no GPU: small.en on the CPU, spoken commands fed through
+        # an ALSA capture device, Grok played by a stand-in program
+        log = self.home / ".state" / "mcbeak" / "mcbeak.log"
+        log.parent.mkdir(parents=True)
+        log.write_text((PROJECT_ROOT / "tests" / "fixtures" / "cpu_listener_log.txt").read_text(encoding="utf-8"),
+                       encoding="utf-8")
+        result = self.mcbeak("transcript", "--format", "txt")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("You (to Grok): Hey Grok, what is the order?", result.stdout)
+        self.assertIn("You (to Team): Hey team, everybody ready?", result.stdout)
+        self.assertIn("Grok: A decorator wraps a function to add behaviour.", result.stdout)
+
     def test_transcript_without_a_log_says_so(self):
         result = self.mcbeak("transcript")
         self.assertEqual(result.returncode, 1)
         self.assertIn("No sessions in", result.stderr)
 
     def test_commands_that_need_audio_stop_with_one_plain_message(self):
-        if audio_device.output_problem() is None:
-            self.skipTest("this machine has a speaker")
+        probe = subprocess.run([sys.executable, "-c", "from core import audio_device as a; "
+                                "print(a.output_problem() is None and a.input_problem() is None)"],
+                               env=self.env, cwd=str(PROJECT_ROOT), capture_output=True, text=True)
+        if probe.stdout.strip() == "True":
+            self.skipTest("this machine has a microphone and a speaker")
         for args in (["--test-voice"], ["--mic-check"], ["--listen"], []):
             result = self.mcbeak(*args)
             self.assertEqual(result.returncode, 1, args)
@@ -150,6 +167,36 @@ class StrangerMachine(unittest.TestCase):
         self.assertPlain(result)
         self.assertIn("Grok: Ready.", result.stdout)
         self.assertIn("Claude Code is not on the team here", result.stdout)
+
+
+class SpeechOnTheCpu(unittest.TestCase):
+    """Speech in, routed name out, on the CPU with the models setup.sh fetched.
+    Skipped where they are not on disk (CI does not download 600 MB)."""
+
+    def test_piper_speech_is_heard_and_routed_on_the_cpu(self):
+        from core.stt_engine import STTEngine, WHISPER_REVISIONS
+        from faster_whisper.utils import download_model
+        voice_file = PROJECT_ROOT / "models" / "piper" / "en_US-libritts-high.onnx"
+        try:
+            download_model("small.en", local_files_only=True, revision=WHISPER_REVISIONS["small.en"])
+        except Exception:
+            self.skipTest("small.en is not on disk; ./setup.sh fetches it")
+        if not voice_file.exists():
+            self.skipTest("the Piper voice is not on disk; ./setup.sh fetches it")
+        import numpy as np
+        from piper import PiperVoice, SynthesisConfig
+        import mcbeak
+        voice = PiperVoice.load(str(voice_file))
+        chunks = list(voice.synthesize("Hey team, everybody ready?", syn_config=SynthesisConfig(speaker_id=430)))
+        audio = np.concatenate([c.audio_float_array for c in chunks])
+        at = np.arange(0, len(audio), chunks[0].sample_rate / 16000.0)
+        audio = np.interp(at, np.arange(len(audio)), audio).astype(np.float32)
+        config = mcbeak.load_config()
+        stt = STTEngine("small.en", device="cpu", compute_type="int8", lead_in=mcbeak.whisper_lead_in(config))
+        stt.load_model()
+        self.assertEqual(stt.model.model.device, "cpu")
+        text, _ = stt.transcribe(audio)
+        self.assertEqual(mcbeak.Roster(config).matcher.match(text).target, "team", text)
 
 
 class AudioMessages(unittest.TestCase):

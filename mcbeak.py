@@ -1174,6 +1174,11 @@ def main():
     parser.add_argument("--status-port", type=int, metavar="N",
                         help="While listening, answer GET /health on 127.0.0.1:N (also $MCBEAK_STATUS_PORT; off by default)")
 
+    if len(sys.argv) > 1 and sys.argv[1] in ("team", "settings", "transcript"):
+        # Output piped into head or less ends quietly when the reader stops (a
+        # library loaded above leaves SIGPIPE blocked, so it is unblocked too)
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGPIPE})
     if len(sys.argv) > 1 and sys.argv[1] == "team":
         sys.exit(team_command(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "settings":
