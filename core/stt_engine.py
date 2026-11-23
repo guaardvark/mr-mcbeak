@@ -20,6 +20,27 @@ except ImportError:
     WhisperModel = None
     download_model = None
 
+# Commits setup.sh downloads, so every install hears with the same model.
+# large-v3-turbo's repository moved to dropbox-dash/; Hugging Face redirects.
+WHISPER_REVISIONS = {
+    "large-v3-turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",   # mobiuslabsgmbh/faster-whisper-large-v3-turbo
+    "small.en": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",         # Systran/faster-whisper-small.en
+}
+WHISPER_SIZES = {"large-v3-turbo": "1.6 GB", "small.en": "490 MB"}
+# Models too slow on a CPU to answer a spoken question promptly
+SLOW_ON_CPU = ("large-v3-turbo", "large-v3", "large-v2", "large-v1", "large", "medium", "medium.en",
+               "distil-large-v3", "distil-large-v2")
+
+
+def cuda_devices() -> int:
+    """How many CUDA GPUs CTranslate2 can use (0 without a GPU or driver)."""
+    try:
+        import ctranslate2
+        return int(ctranslate2.get_cuda_device_count())
+    except Exception:
+        return 0
+
+
 # tiny.en / Whisper classic garbage on silence, TTS echo, and un-normalized clips
 _HALLUCINATIONS = {
     "you",
@@ -122,14 +143,45 @@ class STTEngine:
 
         Passing a size name straight to WhisperModel asks Hugging Face for the
         latest revision on every start; the cached copy needs no network.
+        setup.sh fetches the pinned revisions ahead of time; a model fetched
+        here is announced first, with its size.
         """
         if os.path.isdir(self.model_size):
             return self.model_size
+        revision = WHISPER_REVISIONS.get(self.model_size)
+        for pinned in dict.fromkeys((revision, None)):
+            try:
+                return download_model(self.model_size, local_files_only=True, revision=pinned)
+            except Exception:
+                pass
+        size = WHISPER_SIZES.get(self.model_size, "")
+        logger.warning(f"Downloading the Whisper model '{self.model_size}'{f' ({size})' if size else ''} from "
+                       "Hugging Face, once; ./setup.sh fetches it ahead of time.")
+        return download_model(self.model_size, revision=revision)
+
+    def _open(self, model_path: str):
+        """WhisperModel on the configured device, or on the CPU with one line
+        saying which setting to change when the configured one cannot work."""
         try:
-            return download_model(self.model_size, local_files_only=True)
-        except Exception:
-            logger.info(f"Whisper model '{self.model_size}' is not on disk yet; downloading it once from Hugging Face")
-            return download_model(self.model_size)
+            model = WhisperModel(model_path, device=self.device, compute_type=self.compute_type)
+            if model.model.device == "cuda":
+                # The CUDA libraries are loaded on first use, not at load time:
+                # without cuBLAS/cuDNN every transcription would fail
+                list(model.transcribe(np.zeros(16000, dtype=np.float32), language="en", vad_filter=False,
+                                      without_timestamps=True)[0])
+            return model
+        except Exception as err:
+            if str(self.device).lower() == "cuda" and cuda_devices() == 0:
+                why = (f"stt.device is {self.device} but this machine has no usable NVIDIA GPU ({err}); "
+                       "speech recognition runs on the CPU. Set stt.device: cpu in your settings file.")
+            elif str(self.device).lower() in ("cuda", "auto") and cuda_devices() > 0:
+                why = (f"The GPU could not run Whisper ({err}); speech recognition runs on the CPU. "
+                       "Install the CUDA 12 cuBLAS and cuDNN 9 libraries, or set stt.device: cpu in your settings file.")
+            else:
+                why = (f"stt.compute_type {self.compute_type} does not work on this machine ({err}); using int8 "
+                       "on the CPU. Set stt.compute_type: int8 in your settings file.")
+            logger.warning(why)
+        return WhisperModel(model_path, device="cpu", compute_type="int8")
 
     def load_model(self):
         """Pre-warm and cache the Whisper model in memory."""
@@ -143,20 +195,11 @@ class STTEngine:
 
         logger.info(f"Loading faster-whisper model '{self.model_size}' (device={self.device}, compute={self.compute_type})...")
         t0 = time.time()
-        model_path = self._local_model_path()
-        try:
-            self.model = WhisperModel(
-                model_path,
-                device=self.device,
-                compute_type=self.compute_type
-            )
-        except Exception as e:
-            logger.warning(f"Failed with compute_type={self.compute_type} ({e}), falling back to int8/cpu")
-            self.model = WhisperModel(
-                model_path,
-                device="cpu",
-                compute_type="int8"
-            )
+        self.model = self._open(self._local_model_path())
+        if self.model.model.device == "cpu" and self.model_size in SLOW_ON_CPU:
+            logger.warning(f"Whisper {self.model_size} runs on the CPU here and takes seconds per sentence; "
+                           "for quicker replies set stt.model_size: small.en in your settings file "
+                           "(README, \"No NVIDIA GPU\").")
 
         logger.info(f"Loaded faster-whisper '{self.model_size}' in {time.time() - t0:.2f}s")
 
