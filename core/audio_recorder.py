@@ -10,7 +10,8 @@ import threading
 from collections import deque
 from typing import Callable, Optional, Any
 import numpy as np
-import sounddevice as sd
+
+from core import audio_device
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ class AudioRecorder:
         self._turn_verdict = (None, 0.0)  # (pause, probability finished), written by the checker
 
         self._running = False
-        self._stream: Optional[sd.InputStream] = None
+        self._stream = None
         self._lock = threading.Lock()
 
         # Offload STT/dispatch/TTS so the PortAudio callback never blocks
@@ -308,6 +309,7 @@ class AudioRecorder:
         if self._running:
             return
 
+        sd = audio_device.module()
         self._start_workers()
         self._stream = sd.InputStream(
             samplerate=self.sample_rate,

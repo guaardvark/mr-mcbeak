@@ -10,6 +10,7 @@ import numpy as np
 from adapters.dispatcher import AdapterDispatcher
 from adapters.grok_adapter import GrokAdapter
 from adapters.guaardvark_adapter import GuaardvarkAdapter
+from core import audio_device
 from core.audio_recorder import AudioRecorder
 from core.conversation import Conversation
 from core.council import run_council
@@ -80,6 +81,7 @@ class AudioTests(unittest.TestCase):
 
 
 class PlaybackTests(unittest.TestCase):
+    @unittest.skipIf(audio_device.sd is None, "PortAudio is not installed; the output stream cannot be patched")
     def test_cancellation_during_synthesis_prevents_playback(self):
         engine = TTSEngine()
         context = TurnContext()

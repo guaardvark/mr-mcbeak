@@ -43,6 +43,12 @@ KINDS = ("claude", "codex", "grok", "antigravity", "cursor", "guaardvark", "olla
 KIND_ALIASES = {"agy": "antigravity", "gemini": "antigravity", "local": "ollama"}
 # What a kind needs installed, said when it is missing
 KIND_PROGRAM = {"claude": "claude", "codex": "codex", "grok": "grok", "antigravity": "agy", "cursor": "agent"}
+# Where each kind's program is installed from, named when it is missing
+KIND_DOCS = {"claude": "Claude Code, https://code.claude.com/docs/en/quickstart",
+             "codex": "Codex CLI, https://github.com/openai/codex",
+             "grok": "Grok Build, https://docs.x.ai/build/overview",
+             "antigravity": "Antigravity CLI, https://antigravity.google/docs/cli/overview",
+             "cursor": "Cursor CLI, https://cursor.com/docs/cli/installation"}
 # Kinds that send what you say to them to a company's servers
 CLOUD_KINDS = ("claude", "codex", "grok", "antigravity", "cursor")
 # Settings a member takes from its kind's entry in config.yaml
@@ -274,6 +280,12 @@ def resolve_groups(groups: Dict[str, List[str]], team: Dict[str, dict], config: 
     return out
 
 
+def install_hint(kind) -> str:
+    """ " (install: Grok Build, https://...)" for a kind with a program, else ""."""
+    docs = KIND_DOCS.get(str(kind or ""))
+    return f" (install: {docs})" if docs else ""
+
+
 def missing_program(entry: dict) -> Optional[str]:
     """The program a member needs that is not installed here, or None."""
     program = KIND_PROGRAM.get(entry.get("kind") or "")
@@ -299,7 +311,8 @@ def apply(config: dict, path: Optional[Path] = None, root: Optional[Path] = None
     for key, entry in team.items():
         program = missing_program(entry)
         if program:
-            notes.append(f"{entry.get('name', key)} is not on the team here: the {program} command is not installed.")
+            notes.append(f"{entry.get('name', key)} is not on the team here: the {program} command is not installed"
+                         f"{install_hint(entry.get('kind'))}.")
         else:
             present[key] = entry
     if not present:
@@ -381,7 +394,7 @@ def add_member(config: dict, name: str, kind: Optional[str] = None, path: Option
     program = missing_program({"kind": kind, "cli_cmd": (templates(config).get(kind) or ("", {}))[1].get("cli_cmd")})
     if program:
         raise TeamError(f"{name} needs the {program} command, which is not installed on this machine. "
-                        "Install it, sign in, then add the member again.")
+                        f"Install it{install_hint(kind)}, sign in, then add the member again.")
     members.append(member)
     resolved = resolve(members, config, root)   # validates the whole team
     write_team(members, path)
@@ -459,7 +472,7 @@ def replace_team(config: dict, members: List[dict], groups: Optional[Dict[str, L
                                        or (kinds.get(kind) or ("", {}))[1].get("cli_cmd")})
             if program:
                 raise TeamError(f"{name} needs the {program} command, which is not installed on this machine. "
-                                "Install it, sign in, then add the member again.")
+                                f"Install it{install_hint(kind)}, sign in, then add the member again.")
         clean.append({k: member[k] for k in ("name", "kind") if k in member}
                      | {k: v for k, v in member.items() if k not in ("name", "kind")})
     resolved = resolve(clean, config, root)   # validates the whole team

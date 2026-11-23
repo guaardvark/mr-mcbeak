@@ -136,6 +136,10 @@ class BaseAdapter(ABC):
 
             return res.stdout.strip()
 
+        except FileNotFoundError:
+            self.last_error = f"the {os.path.basename(cmd[0])} command is not installed"
+            logger.warning(f"[{self.name}] {self.last_error}")
+            return f"{self.name} cannot answer: {self.last_error}."
         except subprocess.TimeoutExpired:
             logger.error(f"[{self.name}] Command timed out after {timeout}s")
             self.last_error = f"no answer within {timeout} seconds"
@@ -160,6 +164,10 @@ class BaseAdapter(ABC):
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                     cwd=working_dir, stdin=subprocess.DEVNULL, start_new_session=True,
                                     env=child_env(), bufsize=1)
+        except FileNotFoundError:
+            self.last_error = f"the {os.path.basename(cmd[0])} command is not installed"
+            logger.warning(f"[{self.name}] {self.last_error}")
+            return f"{self.name} cannot answer: {self.last_error}."
         except Exception as e:
             logger.error(f"[{self.name}] Execution error: {e}")
             self.last_error = str(e)[:200]

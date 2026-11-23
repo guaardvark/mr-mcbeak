@@ -45,16 +45,17 @@ def doctor(config):
     from adapters.dispatcher import AdapterDispatcher
     from core.tts_engine import TTSEngine
     from core.stt_engine import FASTER_WHISPER_AVAILABLE
-    import sounddevice as sd
+    from core import audio_device
     if not FASTER_WHISPER_AVAILABLE:
         failures.append("faster-whisper")
         print("FAIL faster-whisper: run ./setup.sh to install requirements")
 
     def audio():
-        devices = sd.query_devices()
-        sd.check_input_settings(samplerate=16000, channels=config.get("audio", {}).get("channels", 1))
-        sd.check_output_settings()
-        return f"{len(devices)} devices; default input supports 16 kHz"
+        problem = (audio_device.input_problem(16000, config.get("audio", {}).get("channels", 1))
+                   or audio_device.output_problem())
+        if problem:
+            raise ValueError(problem)
+        return f"{len(audio_device.sd.query_devices())} devices; default input supports 16 kHz"
     check("audio devices", audio)
 
     def turn_model():
