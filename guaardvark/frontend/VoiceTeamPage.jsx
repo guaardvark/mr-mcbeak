@@ -3,7 +3,7 @@ import {
   Alert, Box, Button, Chip, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TextField, Tooltip, Typography,
 } from "@mui/material";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlineOutlined";
 import PageLayout from "@/components/layout/PageLayout";
 import { BASE_URL, handleResponse } from "@/api/apiClient";
 import { enablePlugin, startPlugin, stopPlugin } from "@/api/pluginsService";
