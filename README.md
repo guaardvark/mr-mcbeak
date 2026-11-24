@@ -6,6 +6,66 @@ model served by Ollama. Speech is recognised locally (faster-whisper) and replie
 are spoken locally (Kokoro or Piper), each assistant in its own voice. You choose
 who is on the team, from one member to as many as you can tell apart by ear.
 
+## Install
+
+Mr. McBeak runs on Linux. It has been set up and run on Ubuntu 26.04 on x86_64
+with an NVIDIA card; the speech models also run on the CPU (see
+[No NVIDIA GPU](#no-nvidia-gpu)). Before `./setup.sh` it needs:
+
+- **Python 3.12** with its `venv` module. `setup.sh` uses `python3.12` when it
+  finds one and `python3` otherwise. kokoro-onnx 0.6.1 does not install on
+  Python 3.14, the default `python3` on Ubuntu 26.04, so add 3.12 there; this
+  install used `python3.12` and `python3.12-venv` from the deadsnakes PPA. The
+  dependencies' own metadata allows 3.11 to 3.13; only 3.12 has been run.
+- **PortAudio**, which `sounddevice` opens the microphone and speakers with:
+  `libportaudio2` on Debian and Ubuntu. espeak-ng needs no system package,
+  because piper-tts and kokoro-onnx bring their own copy.
+- `wget`, which `setup.sh` downloads the voices with, and `git`.
+- A microphone and speakers set as the system's default input and output.
+  Headphones keep a reply's echo out of the microphone (see
+  [Reliability and controls](#reliability-and-controls)).
+- About 3.1 GB of disk: 0.5 GB for the Python environment, 0.5 GB of voices
+  and 2.1 GB of Whisper models (large-v3-turbo and small.en, which download
+  into the Hugging Face cache the first time the listener starts). Tone of
+  voice adds 0.65 GB. With small.en alone the total is about 1.5 GB.
+- At least one assistant from the table below.
+
+On Ubuntu 26.04:
+
+```
+sudo add-apt-repository ppa:deadsnakes/ppa
+sudo apt install python3.12 python3.12-venv libportaudio2 wget git
+git clone https://github.com/guaardvark/mr-mcbeak.git
+cd mr-mcbeak
+./setup.sh
+```
+
+`setup.sh` creates `.venv` in the checkout, downloads the voices and the
+end-of-turn model, links `~/.local/bin/mcbeak` to `run.sh`, lists the assistant
+programs it found and runs the unit tests. If your shell then says `mcbeak`
+is not found, `~/.local/bin` is missing from your PATH:
+`export PATH="$HOME/.local/bin:$PATH"`, and the same line in `~/.bashrc` keeps it.
+
+### Assistants
+
+Each member kind drives a program you install and sign in to yourself, once,
+in a terminal. Mr. McBeak then starts it for every question with your words.
+
+| Kind | Program | Install | Sign in |
+|---|---|---|---|
+| `claude` | `claude` (Claude Code) | [code.claude.com/docs/en/setup](https://code.claude.com/docs/en/setup) | Run `claude` and follow the browser prompts. Claude Code needs a paid Claude plan or a Console account. |
+| `codex` | `codex` (Codex CLI) | [learn.chatgpt.com/docs/codex/cli](https://learn.chatgpt.com/docs/codex/cli) | Run `codex` and choose Sign in with ChatGPT. |
+| `grok` | `grok` (Grok Build) | [github.com/xai-org/grok-build](https://github.com/xai-org/grok-build) | The first run of `grok` opens the browser to sign in. |
+| `antigravity` | `agy` (Antigravity CLI) | [antigravity.google/docs/getting-started](https://antigravity.google/docs/getting-started/) | Run `agy` and sign in with your Google account. |
+| `cursor` | `agent` or `cursor-agent` (Cursor CLI) | [cursor.com/docs/cli/installation](https://cursor.com/docs/cli/installation) | `agent login` |
+| `ollama` | Ollama on `127.0.0.1:11434` | [ollama.com/download/linux](https://ollama.com/download/linux) | Nothing to sign in to. `ollama pull` the model you give `mcbeak team add`. |
+| `guaardvark` | Guaardvark running on this machine | [github.com/guaardvark/guaardvark](https://github.com/guaardvark/guaardvark) | Nothing to sign in to. See [With Guaardvark](#with-guaardvark). |
+
+`mcbeak --doctor` checks that each member's program is installed and lists, in
+its `--help`, the permission flag Mr. McBeak passes it, without sending a
+prompt. Signing in is the vendor's own step, so a member that is installed but
+signed out shows up on its first question, when it says it cannot answer.
+
 ## Run
 
 ```
@@ -131,8 +191,8 @@ Speaking to it by name tries it again, and one good answer puts it back.
   (`audio.continuation_seconds`), before the reply has been spoken in full, and
   the reply stops and the whole sentence is asked again as one question.
 - Claude's replies start playing as soon as the first sentence is written
-  (`system.speak_early`); with Opus that was about 0.8 s sooner on a
-  three-sentence answer. One-sentence answers play when they are complete.
+  (`system.speak_early`), while the rest is still arriving. One-sentence
+  answers play when they are complete.
 - A Claude member's `claude` process stays up between questions
   (`keep_alive`), so a turn does not pay for starting it: 0.62 s against
   1.14 s on short questions with Haiku. Talking over a reply ends that process
@@ -262,11 +322,32 @@ assistants:
 `config.yaml` holds the wake words, voices and the per-assistant keys
 `permissions`, `model`, `workspace` and `timeout_seconds`. Claude also takes
 `effort` (low to max) and `mcp`: `none` by default for voice turns, `all`, or a
-list of your MCP server names. Loading MCP servers added about 1.5 s and $0.05 to
+list of your MCP server names. Loading MCP servers added about 1.4 s and $0.05 to
 every short turn when measured, so add only the ones you want by voice. The `council` section
-lists who answers to "Hey Team". STT model and device are under `stt`; on a
-machine with a free GPU, `small.en` with `device: cuda` and `compute_type:
-float16` is the first thing to try.
+lists who answers to "Hey Team". The speech recognition model and device are
+under `stt`.
+
+### No NVIDIA GPU
+
+Voice detection, the end-of-turn and tone models, Kokoro and Piper all run on
+the CPU already. Whisper's default, large-v3-turbo with `device: auto`, uses
+the GPU when CTranslate2 finds CUDA and the CPU when it does not, where it is
+slow enough to notice. On such a machine put this in
+`~/.config/mcbeak/settings.yaml`:
+
+```
+stt:
+  model_size: "small.en"
+  device: "cpu"
+  compute_type: "int8"
+```
+
+With the GPU hidden, on an 8-core desktop processor busy with other work,
+small.en transcribed a 4.5-second sentence in about 0.6 s and large-v3-turbo
+in about 2.3 s. With small.en as the main model the second name-check pass
+(`stt.name_check_model`, also small.en) is skipped. In the spoken-command
+test, small.en with the names as a lead-in routed 39 of 40 commands, the same
+as large-v3-turbo, and woke on 6 of 200 unaddressed LibriSpeech clips against 1.
 
 A voice is either a Piper model file (`en_US-libritts-high.onnx` with a
 `voice_speaker` number) or a Kokoro voice (`kokoro:am_michael`). Kokoro sounds
@@ -278,7 +359,10 @@ bm_daniel, bm_fable. `mcbeak --test-voice` plays each assistant's voice.
 
 ## Models
 
-All run on this machine; `./setup.sh` fetches them once, at pinned versions.
+All run on this machine. `./setup.sh` fetches the voices and Smart Turn, and
+the tone model when tone of voice is on; Smart Turn and the tone model are
+pinned to a revision. The Whisper models download from Hugging Face the first
+time the listener starts and are read from the local cache after that.
 
 | Use | Model | Source | License |
 |---|---|---|---|
@@ -293,6 +377,8 @@ All run on this machine; `./setup.sh` fetches them once, at pinned versions.
 ```
 .venv/bin/python -m unittest discover tests
 ```
+
+`./setup.sh` runs the same suite as its last step.
 
 ## Reliability and controls
 
