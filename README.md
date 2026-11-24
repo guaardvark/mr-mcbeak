@@ -12,11 +12,13 @@ Mr. McBeak runs on Linux. It has been set up and run on Ubuntu 26.04 on x86_64
 with an NVIDIA card; the speech models also run on the CPU (see
 [No NVIDIA GPU](#no-nvidia-gpu)). Before `./setup.sh` it needs:
 
-- **Python 3.12** with its `venv` module. `setup.sh` uses `python3.12` when it
-  finds one and `python3` otherwise. kokoro-onnx 0.6.1 does not install on
-  Python 3.14, the default `python3` on Ubuntu 26.04, so add 3.12 there; this
-  install used `python3.12` and `python3.12-venv` from the deadsnakes PPA. The
-  dependencies' own metadata allows 3.11 to 3.13; only 3.12 has been run.
+- **Python 3.12** with its `venv` module. `setup.sh` looks for `python3.12`,
+  then 3.13, 3.11 and `python3`, and stops with the install commands when none
+  of them is a 3.11 to 3.13 (`MCBEAK_PYTHON=/path/to/python` names one
+  elsewhere). kokoro-onnx 0.6.1 does not install on Python 3.14, the default
+  `python3` on Ubuntu 26.04, so add 3.12 there; this install used `python3.12`
+  and `python3.12-venv` from the deadsnakes PPA. The dependencies' own metadata
+  allows 3.11 to 3.13; only 3.12 has been run.
 - **PortAudio**, which `sounddevice` opens the microphone and speakers with:
   `libportaudio2` on Debian and Ubuntu. espeak-ng needs no system package,
   because piper-tts and kokoro-onnx bring their own copy.

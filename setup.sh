@@ -21,13 +21,62 @@ echo "==========================================================================
 mkdir -p "$MODELS_PIPER" "$MODELS_WHISPER"
 
 # 1. Create Dedicated Virtual Environment
-if [ ! -d "$VENV_DIR" ]; then
-    echo "📦 Creating isolated Python virtual environment at $VENV_DIR..."
-    PYTHON_CMD="python3"
-    if command -v python3.12 >/dev/null 2>&1; then
-        PYTHON_CMD="python3.12"
+# The dependencies' own metadata allows Python 3.11 to 3.13 (kokoro-onnx 0.6.1
+# stops below 3.14); this project is run on 3.12.
+# Ubuntu 26.04's own python3 is 3.14, where pip finds no kokoro-onnx to install.
+python_supported() {
+    "$1" -c 'import sys; sys.exit(0 if (3, 11) <= sys.version_info[:2] < (3, 14) else 1)' 2>/dev/null
+}
+
+pick_python() {
+    local candidate
+    if [ -n "${MCBEAK_PYTHON:-}" ]; then
+        if command -v "$MCBEAK_PYTHON" >/dev/null 2>&1 && python_supported "$MCBEAK_PYTHON"; then
+            echo "$MCBEAK_PYTHON"
+            return 0
+        fi
+        echo "MCBEAK_PYTHON=$MCBEAK_PYTHON is not a Python 3.11 to 3.13." >&2
+        return 1
     fi
-    "$PYTHON_CMD" -m venv "$VENV_DIR"
+    for candidate in python3.12 python3.13 python3.11 python3; do
+        if command -v "$candidate" >/dev/null 2>&1 && python_supported "$candidate"; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+no_python_help() {
+    local found="none"
+    command -v python3 >/dev/null 2>&1 && found="$(python3 --version 2>&1)"
+    {
+        echo "❌ Mr. McBeak needs Python 3.12 (3.11 to 3.13 install; 3.14 does not, because"
+        echo "   kokoro-onnx 0.6.1 has no build for it). This machine's python3 is: $found"
+        echo ""
+        echo "   On Ubuntu or Debian:"
+        echo "       sudo add-apt-repository ppa:deadsnakes/ppa"
+        echo "       sudo apt install python3.12 python3.12-venv"
+        echo "   Then run ./setup.sh again. To use a Python elsewhere on this machine:"
+        echo "       MCBEAK_PYTHON=/path/to/python3.12 ./setup.sh"
+    } >&2
+}
+
+if [ ! -d "$VENV_DIR" ]; then
+    if ! PYTHON_CMD="$(pick_python)"; then
+        no_python_help
+        exit 1
+    fi
+    echo "📦 Creating isolated Python virtual environment at $VENV_DIR with $("$PYTHON_CMD" --version 2>&1)..."
+    if ! "$PYTHON_CMD" -m venv "$VENV_DIR"; then
+        rm -rf "$VENV_DIR"
+        echo "❌ $PYTHON_CMD could not create a virtual environment. On Ubuntu or Debian install its venv module, for example: sudo apt install python3.12-venv" >&2
+        exit 1
+    fi
+elif ! python_supported "$VENV_DIR/bin/python"; then
+    echo "❌ $VENV_DIR was built with $("$VENV_DIR/bin/python" --version 2>&1), which the voice packages do not install on." >&2
+    echo "   Remove that folder and run ./setup.sh again; it will pick a supported Python." >&2
+    exit 1
 fi
 
 echo "📦 Installing / verifying Python dependencies..."
