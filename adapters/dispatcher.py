@@ -3,6 +3,7 @@ Master Dispatcher for AI Adapters.
 Routes prompts to the designated assistant and returns output + voice configuration.
 """
 import logging
+import re
 import threading
 from typing import Dict, Any, Optional, Tuple
 
@@ -28,6 +29,17 @@ ADAPTER_CLASSES = {
     "codex": CodexAdapter,
     "ollama": OllamaAdapter,
 }
+
+
+# An assistant that cannot reach its account (payment, sign-in, quota) fails
+# with any conversation, so the remembered one is kept for when it can
+_ACCOUNT_PROBLEM = re.compile(
+    r"subscription|payment|billing|credit balance|api key|log ?in|sign ?in|logged out|not authenticated|"
+    r"unauthori[sz]ed|authentication|rate.?limit|quota|usage limit|overloaded", re.I)
+
+
+def account_problem(error: str) -> bool:
+    return bool(_ACCOUNT_PROBLEM.search(error or ""))
 
 
 class AdapterDispatcher:
@@ -129,7 +141,8 @@ class AdapterDispatcher:
             restored = adapter in self._restored
             self._restored.discard(adapter)
             response = self._run(adapter, prompt, cwd, context, on_text)
-            if restored and adapter.last_error and not (context and context.cancelled.is_set()):
+            if restored and adapter.last_error and not account_problem(adapter.last_error) \
+                    and not (context and context.cancelled.is_set()):
                 # The conversation remembered from the last run could not be
                 # picked up (deleted, or from another folder): start a new one
                 logger.info(f"[{adapter.name}] Saved conversation not resumed ({adapter.last_error[:80]}); starting fresh")

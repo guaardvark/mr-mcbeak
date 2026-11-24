@@ -89,5 +89,14 @@ class TestSharedTranscript(unittest.TestCase):
         self.assertEqual(text, "User: which db\nClaude Code: Postgres.")
 
 
+class TestAccountProblem(unittest.TestCase):
+    def test_account_errors_keep_the_saved_conversation(self):
+        from adapters.dispatcher import account_problem
+        self.assertTrue(account_problem("Claude Code can't use your Claude subscription, usually because a payment is past due"))
+        self.assertTrue(account_problem("Invalid API key · Please run /login"))
+        self.assertFalse(account_problem("No conversation found with session ID abc"))
+        self.assertFalse(account_problem("exit code 1"))
+
+
 if __name__ == "__main__":
     unittest.main()
