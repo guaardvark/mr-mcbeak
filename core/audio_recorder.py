@@ -100,6 +100,17 @@ class AudioRecorder:
         self._consecutive_silence_frames = 0
         self._tts_was_playing = False
         self._ignore_until = 0.0
+        # Loudest frame and highest speech-detector score since reset_levels(),
+        # so a silent stretch can say whether the microphone heard anything
+        self._peak_rms = 0.0
+        self._peak_voice = 0.0
+
+    def reset_levels(self):
+        self._peak_rms = self._peak_voice = 0.0
+
+    def levels(self) -> tuple:
+        """(loudest frame RMS, highest speech-detector score) since reset_levels()."""
+        return self._peak_rms, self._peak_voice
 
     def _audio_callback(self, indata, frames, time_info, status):
         """Called by sounddevice for each chunk of incoming mic audio."""
@@ -112,6 +123,8 @@ class AudioRecorder:
         # Asked for every frame, also the ones dropped below, so the detector
         # hears the audio without gaps
         voiced = self.speech_gate(chunk, rms, self._is_speaking)
+        self._peak_rms = max(self._peak_rms, float(rms))
+        self._peak_voice = max(self._peak_voice, float(getattr(self.speech_gate, "last", 0.0)))
 
         tts_playing = bool(self.tts_engine and self.tts_engine.is_playing)
         if tts_playing and self._is_speaking and not self._barge_active:

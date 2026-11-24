@@ -112,14 +112,19 @@ class Conversation:
     # What people actually say for each control, after "please", "okay" and
     # the like are dropped from either end
     CONTROLS = {
-        "stop": ("stop", "stop it", "stop talking", "be quiet", "quiet", "that's enough", "enough", "shush"),
-        "go to sleep": ("go to sleep", "sleep", "go back to sleep", "stop listening"),
+        "stop": ("stop", "stop it", "stop talking", "be quiet", "quiet", "that's enough", "enough", "shush",
+                 "shut up"),
+        # Also what people say when the follow-up window caught words meant for
+        # someone else in the room or on the phone
+        "go to sleep": ("go to sleep", "sleep", "go back to sleep", "stop listening", "not you",
+                        "not talking to you", "i'm not talking to you", "i wasn't talking to you",
+                        "wasn't talking to you", "never mind", "nevermind", "forget it"),
         "new conversation": ("new conversation", "start a new conversation", "start over", "fresh start",
                              "forget this conversation"),
         "repeat that": ("repeat that", "repeat", "say that again", "say it again", "come again",
                         "what did you say", "can you repeat that", "could you repeat that"),
     }
-    _FILLER = ("please", "okay", "ok", "now", "thanks", "thank you", "just", "hey")
+    _FILLER = ("please", "okay", "ok", "now", "thanks", "thank you", "just", "hey", "yeah", "no", "sorry", "oh")
 
     @classmethod
     def control_command(cls, prompt):
@@ -136,6 +141,9 @@ class Conversation:
                     words, changed = words[len(part):], True
                 if words[-len(part):] == part and len(words) > len(part):
                     words, changed = words[:-len(part)], True
+        half = len(words) // 2
+        if half and len(words) % 2 == 0 and words[:half] == words[half:]:
+            words = words[:half]  # "shut up, shut up"
         said = " ".join(words)
         for command, phrases in cls.CONTROLS.items():
             if said in phrases:

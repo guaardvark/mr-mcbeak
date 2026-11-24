@@ -26,7 +26,7 @@ from core.privacy import disable_telemetry
 disable_telemetry()
 
 from core.text_sanitizer import clean_text_for_tts, extract_speakable_text
-from core.wake_word_matcher import MultiTargetWakeWordMatcher
+from core.wake_word_matcher import MultiTargetWakeWordMatcher, levenshtein_distance
 from core.stt_engine import STTEngine, is_whisper_hallucination
 from core.tts_engine import TTSEngine
 from core.audio_recorder import AudioRecorder
@@ -155,9 +155,28 @@ def second_opinion(text: str, match, audio, name_stt, matcher, active_target=Non
     retry = matcher.match(other, active_target=active_target)
     words = " ".join(re.sub(r"[^a-z ]", " ", other.lower()).split())
     if retry.detected and retry.similarity >= 1.0 and words.startswith(retry.matched_phrase or "\0"):
+        if greeted_someone_else(text, retry.matched_phrase):
+            logger.info(f"Name check heard a name the main model did not; kept the main model's "
+                        f"greeting to someone else ({len(text.split())} words)")
+            return text, match
         logger.info(f"Name check heard {other!r} (main model: {text!r})")
         return other, retry
     return text, match
+
+
+def greeted_someone_else(text: str, phrase: str) -> bool:
+    """True when the main model heard a greeting and a name that is nothing
+    like the one the name check heard: "Hey Doug" is someone else, so the name
+    check's "Hey Claude" must not wake Claude. A name the main model dropped
+    ("Are you there?") or garbled ("Blonde, what is ...") is still rescued."""
+    heard = re.sub(r"[^a-z ]", " ", (text or "").lower()).split()
+    if len(heard) < 2 or heard[0] not in MultiTargetWakeWordMatcher.DEFAULT_PREFIXES:
+        return False
+    name = [w for w in (phrase or "").split() if w not in MultiTargetWakeWordMatcher.DEFAULT_PREFIXES]
+    if not name:
+        return False
+    other, want = heard[1], name[0]
+    return 1.0 - levenshtein_distance(other, want) / max(len(other), len(want)) < 0.5
 
 
 class Roster:
@@ -506,6 +525,27 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         say(f"Add {name} to the team? {where}Say yes or no.", target)
         return True
 
+    keep_unaddressed = bool(system_cfg.get("log_unaddressed_speech", False))
+
+    def report_if_unheard(target, shown_name):
+        """After a name on its own, say so when the follow-up window passes
+        with nothing captured, with what the microphone did hear: a silent
+        room and a microphone that stopped delivering look the same otherwise."""
+        woke_at = time.monotonic()
+        recorder.reset_levels()
+
+        def check():
+            if (recorder.last_captured_at or 0.0) > woke_at:
+                return
+            loudest, voice = recorder.levels()
+            logger.info(f"{target}: nothing heard in the {state_mgr.active_timeout_seconds:g}s after its name "
+                        f"(loudest sound {loudest:.3f}, speech detector peak {voice:.2f})")
+            show_note(f"{shown_name} heard no question and stopped listening")
+
+        timer = threading.Timer(float(state_mgr.active_timeout_seconds) + 1.0, check)
+        timer.daemon = True
+        timer.start()
+
     # 2. Utterance Callback
     def on_utterance(audio_data):
         try:
@@ -517,17 +557,22 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             if not text or len(text.strip()) < 2 or is_whisper_hallucination(text):
                 return
 
-            logger.info(f"🎙️  Heard ({dur:.2f}s): \"{text}\"")
-
             # Check wake word & active context
             active_target = state_mgr.active_assistant if state_mgr.is_in_active_window() else None
             match = roster.matcher.match(text, active_target=active_target)
             text, match = second_opinion(text, match, audio_data, name_stt, roster.matcher, active_target)
 
             if not match.detected:
-                logger.debug("No wake-word or active session detected. Discarding.")
+                # Speech meant for no one (a phone call, people in the room) is
+                # shown on screen but not written to the log file
+                if keep_unaddressed:
+                    logger.info(f"🎙️  Heard ({dur:.2f}s): \"{text}\"")
+                else:
+                    logger.info(f"Heard {len(text.split())} words with no name; not logged")
                 show_note(f'heard, no name: "{text}"')
                 return
+
+            logger.info(f"🎙️  Heard ({dur:.2f}s): \"{text}\"")
 
             target = state_mgr.get_routing_target(match.target)
             shown_name = "Team" if target == "team" else display_names.get(target, target)
@@ -555,6 +600,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 # ("Hey <name>" → TTS → user's command discarded as self-echo).
                 show_note(f"{shown_name} is listening")
                 logger.info(f"{target} listening (30s follow-up window, no spoken ack)")
+                report_if_unheard(target, shown_name)
                 return
 
             # An answer to "Should it go ahead?" re-runs the held actions or drops

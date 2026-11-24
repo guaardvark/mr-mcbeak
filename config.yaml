@@ -5,6 +5,7 @@ system:
   active_timeout_seconds: 30       # Follow-up window without needing wake-word
   default_assistant: "claude"     # Who "Mr. McBeak ..." goes to before any assistant has been used
   log_level: "INFO"
+  log_unaddressed_speech: false    # Also write speech that named no one to the log (a phone call, the room)
   sound_cues: true                 # Play chimes on wake-word and turn completion
   thinking_cue: true               # Soft pulse while an assistant is working (needs sound_cues)
   thinking_cue_every: 3            # Seconds between pulses; the first comes after half of this
