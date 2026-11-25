@@ -21,6 +21,9 @@ const put = (path, body) =>
 const voiceLabel = (row) =>
   row.voice && row.voice.endsWith(".onnx") ? `${row.voice.replace(/\.onnx$/, "")} #${row.voice_speaker}` : row.voice;
 
+// A file path as shown on the page: the home folder as "~", so a shared screen does not show the user name.
+const shownPath = (path) => (path || "").replace(/^(\/home\/[^/]+|\/Users\/[^/]+)/, "~");
+
 const VoiceTeamPage = () => {
   const [status, setStatus] = useState(null);
   const [team, setTeam] = useState(null);
@@ -183,7 +186,7 @@ const VoiceTeamPage = () => {
                 </Box>
               </Stack>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                Kept in {team.path}, the file <code>mcbeak team add</code> writes; a running listener picks a change up
+                Kept in {shownPath(team.path)}, the file <code>mcbeak team add</code> writes; a running listener picks a change up
                 by itself. With full permissions a spoken request may edit files and run commands, and the microphone
                 hears everyone in the room. What you say to a {team.cloud_kinds.join(", ")} member goes to its maker's
                 servers.
@@ -208,7 +211,7 @@ const VoiceTeamPage = () => {
                   Save settings
                 </Button>
                 <Typography variant="body2" color="text.secondary">
-                  {settings.path} is laid over Mr. McBeak's config.yaml key by key. A change applies the next time the
+                  {shownPath(settings.path)} is laid over Mr. McBeak's config.yaml key by key. A change applies the next time the
                   listener starts.
                 </Typography>
               </Stack>
