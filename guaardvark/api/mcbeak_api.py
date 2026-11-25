@@ -2,6 +2,7 @@
 
     GET       /status     the listener's /health, or {"running": false}
     GET       /live       the conversation as it happens (the listener's /live), this machine only
+    GET       /live/stream  the same, as one held event stream
     GET, PUT  /team       ~/.config/mcbeak/team.yaml, through core/team.py's rules
     GET, PUT  /settings   ~/.config/mcbeak/settings.yaml, checked as a start checks it
 
@@ -15,11 +16,12 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-from flask import Blueprint, request
+from flask import Blueprint, Response, request, stream_with_context
 
 from backend.utils import auth_guard
 from backend.utils.response_utils import error_response, success_response
@@ -74,23 +76,61 @@ def status():
     return success_response({**health, "running": True})
 
 
-@mcbeak_bp.route("/live", methods=["GET"])
-def live():
+def _live(since: int) -> dict:
     """What the listener is doing now and what was said since `since`. {"running": false}
     when it is not up; {"running": true, "live": false} for a copy too old to say."""
-    if not auth_guard.request_is_from_this_machine():
-        return error_response(LIVE_NOT_HERE, 403)
-    since = request.args.get("since", default=0, type=int) or 0
     try:
         with _local.open(f"{LISTENER}/live?since={since}", timeout=2) as reply:
             doc = json.loads(reply.read().decode("utf-8"))
     except urllib.error.HTTPError:
-        return success_response({"running": True, "live": False})
+        return {"running": True, "live": False}
     except (urllib.error.URLError, OSError, ValueError):
-        return success_response({"running": False})
+        return {"running": False}
     if not isinstance(doc, dict):
-        return success_response({"running": False})
-    return success_response({**doc, "running": True, "live": True})
+        return {"running": False}
+    return {**doc, "running": True, "live": True}
+
+
+@mcbeak_bp.route("/live", methods=["GET"])
+def live():
+    if not auth_guard.request_is_from_this_machine():
+        return error_response(LIVE_NOT_HERE, 403)
+    return success_response(_live(request.args.get("since", default=0, type=int) or 0))
+
+
+# How often an open page is sent the state while the listener runs, and while it does not
+STREAM_EVERY_S, STREAM_IDLE_S = 0.2, 2.0
+
+
+@mcbeak_bp.route("/live/stream", methods=["GET"])
+def live_stream():
+    """/live as server-sent events over one held connection. A browser keeps few
+    connections to one site, and a page that asks several times a second waits
+    behind whatever else holds them; a held stream does not.
+
+    `since` and `started` are the last event number the page has and the
+    listener start it belongs to; a different listener is read from its beginning."""
+    if not auth_guard.request_is_from_this_machine():
+        return error_response(LIVE_NOT_HERE, 403)
+    since = request.args.get("since", default=0, type=int) or 0
+    known = request.args.get("started", default=None, type=float)
+
+    def events():
+        cursor, started = since, known
+        while True:
+            doc = _live(cursor)
+            if doc.get("live") and doc.get("started") != started:
+                if started is not None or cursor:
+                    cursor = 0
+                    doc = _live(0)
+                started = doc.get("started")
+            if doc.get("events"):
+                cursor = doc["events"][-1]["seq"]
+            yield f"data: {json.dumps(doc, separators=(',', ':'))}\n\n"
+            time.sleep(STREAM_EVERY_S if doc.get("live") else STREAM_IDLE_S)
+
+    return Response(stream_with_context(events()), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @mcbeak_bp.route("/team", methods=["GET"])

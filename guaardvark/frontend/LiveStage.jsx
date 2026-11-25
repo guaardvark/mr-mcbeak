@@ -22,7 +22,13 @@ const blink = keyframes({ "0%, 49%": { opacity: 1 }, "50%, 100%": { opacity: 0 }
 const rise = keyframes({ from: { opacity: 0, transform: "translateY(6px)" }, to: { opacity: 1, transform: "none" } });
 const calm = { "@media (prefers-reduced-motion: reduce)": { animation: "none" } };
 
-/** Polls the live feed. Returns the latest document, the events so far and why it is missing, if it is. */
+/**
+ * Follows the live feed. Returns the latest document, the events so far and why it is missing, if it is.
+ *
+ * The feed comes over one held event stream. A browser keeps only a few connections to a site, and
+ * asking several times a second queued behind the app's other requests, seconds behind the voice.
+ * A server without the stream is polled instead.
+ */
 const useLive = () => {
   const [doc, setDoc] = useState(null);
   const [events, setEvents] = useState([]);
@@ -32,49 +38,82 @@ const useLive = () => {
   useEffect(() => {
     let stopped = false;
     let timer = null;
-    const again = (ms) => { if (!stopped) timer = setTimeout(tick, ms); };
-    const tick = async () => {
-      if (document.hidden) return again(IDLE_POLL_MS);
-      let next = IDLE_POLL_MS;
-      try {
-        const reply = await fetch(`${BASE_URL}/mcbeak/live?since=${cursor.current.seq}`);
-        if (stopped) return undefined;
-        if (reply.status === 404) {
-          setProblem("old-server");
-        } else if (reply.status === 403) {
-          setProblem("not-here");
-        } else if (reply.ok) {
-          const body = await reply.json();
-          const live = body.data || body;
-          if (!live.running) {
-            setProblem(null);
-            setDoc(null);
-          } else if (live.live === false) {
-            setProblem("old-listener");
-          } else {
-            setProblem(null);
-            if (cursor.current.started !== live.started) {
-              // A restarted listener numbers its events from one again.
-              cursor.current = { started: live.started, seq: 0 };
-              setEvents([]);
-              return again(0);
-            }
-            if (live.events && live.events.length) {
-              cursor.current.seq = live.events[live.events.length - 1].seq;
-              setEvents((have) => [...have, ...live.events].slice(-KEEP_EVENTS));
-            }
-            setDoc(live);
-            next = POLL_MS;
-          }
-        }
-      } catch {
-        if (stopped) return undefined;
+    let stream = null;
+
+    // Takes one feed document; true when the listener is up and saying what it is doing.
+    // `partial` when it was asked for from an event number that may belong to an earlier listener.
+    const take = (live, partial = false) => {
+      if (!live.running) {
+        setProblem(null);
         setDoc(null);
+        return false;
       }
-      return again(next);
+      if (live.live === false) {
+        setProblem("old-listener");
+        return false;
+      }
+      setProblem(null);
+      let fresh = live.events || [];
+      if (cursor.current.started !== live.started) {
+        // A restarted listener numbers its events from one again.
+        cursor.current = { started: live.started, seq: 0 };
+        setEvents([]);
+        if (partial) fresh = [];   // the next request starts from its beginning
+      }
+      fresh = fresh.filter((e) => e.seq > cursor.current.seq);
+      if (fresh.length) {
+        cursor.current.seq = fresh[fresh.length - 1].seq;
+        setEvents((have) => [...have, ...fresh].slice(-KEEP_EVENTS));
+      }
+      setDoc(live);
+      return true;
     };
-    tick();
-    return () => { stopped = true; clearTimeout(timer); };
+
+    const poll = async () => {
+      let next = IDLE_POLL_MS;
+      if (!document.hidden) {
+        try {
+          const asked = cursor.current.seq;
+          const reply = await fetch(`${BASE_URL}/mcbeak/live?since=${asked}`);
+          if (stopped) return;
+          if (reply.status === 404) setProblem("old-server");
+          else if (reply.status === 403) setProblem("not-here");
+          else if (reply.ok) {
+            const body = await reply.json();
+            if (take(body.data || body, asked > 0)) next = POLL_MS;
+          }
+        } catch {
+          if (stopped) return;
+          setDoc(null);
+        }
+      }
+      if (!stopped) timer = setTimeout(poll, next);
+    };
+
+    const follow = (failures = 0) => {
+      const { seq, started } = cursor.current;
+      let heard = false;
+      stream = new EventSource(`${BASE_URL}/mcbeak/live/stream?since=${seq}${started ? `&started=${started}` : ""}`);
+      stream.onmessage = (message) => {
+        heard = true;
+        try { take(JSON.parse(message.data)); } catch { /* a cut-off line; the next one is whole */ }
+      };
+      stream.onerror = () => {
+        // Reopened by hand, so the address carries the place the page has reached.
+        stream.close();
+        if (stopped) return;
+        if (!heard && failures >= 1) poll();
+        else timer = setTimeout(() => follow(heard ? 0 : failures + 1), 1000);
+      };
+    };
+
+    if (typeof EventSource === "undefined") poll();
+    else follow();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      if (stream) stream.close();
+    };
   }, []);
 
   return { doc, events, problem };

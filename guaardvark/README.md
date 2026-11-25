@@ -42,7 +42,7 @@ only one copy can hold the microphone.
 | `plugin/plugin.json` | Registers the service: id `mcbeak`, `127.0.0.1:8214`, off by default |
 | `plugin/scripts/start.sh` | Runs `mcbeak --listen --status-port 8214` with no terminal and waits for `/health` |
 | `plugin/scripts/stop.sh` | Stops that listener and checks it is gone; a copy run in a terminal is left alone |
-| `api/mcbeak_api.py` | `GET /api/mcbeak/status` and `/api/mcbeak/live`, `GET` and `PUT` `/api/mcbeak/team` and `/api/mcbeak/settings` |
+| `api/mcbeak_api.py` | `GET /api/mcbeak/status`, `/api/mcbeak/live` and `/api/mcbeak/live/stream`, `GET` and `PUT` `/api/mcbeak/team` and `/api/mcbeak/settings` |
 | `bridge.py` | Reads and writes the two files for the API, in its own process with Mr. McBeak's Python |
 | `frontend/` | The Voice Team page |
 
