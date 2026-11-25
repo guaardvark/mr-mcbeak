@@ -104,6 +104,8 @@ class AudioRecorder:
         # so a silent stretch can say whether the microphone heard anything
         self._peak_rms = 0.0
         self._peak_voice = 0.0
+        # The last second or so of frame loudness, for a level meter
+        self.recent_levels: deque = deque(maxlen=24)
 
     def reset_levels(self):
         self._peak_rms = self._peak_voice = 0.0
@@ -124,6 +126,7 @@ class AudioRecorder:
         # hears the audio without gaps
         voiced = self.speech_gate(chunk, rms, self._is_speaking)
         self._peak_rms = max(self._peak_rms, float(rms))
+        self.recent_levels.append(float(rms))
         self._peak_voice = max(self._peak_voice, float(getattr(self.speech_gate, "last", 0.0)))
 
         tts_playing = bool(self.tts_engine and self.tts_engine.is_playing)
@@ -310,6 +313,11 @@ class AudioRecorder:
         if self.turn_detector is not None:
             self._turn_checker = threading.Thread(target=self._turn_check_loop, daemon=True, name="turn-check")
             self._turn_checker.start()
+
+    @property
+    def hearing(self) -> bool:
+        """Whether speech is being recorded right now."""
+        return bool(self._is_speaking)
 
     @property
     def listening(self) -> bool:

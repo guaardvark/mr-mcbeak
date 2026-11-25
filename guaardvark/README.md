@@ -5,9 +5,12 @@ This folder is a Guaardvark extension. Linked into a Guaardvark install it adds:
 - a **Mr. McBeak** card on the Plugins page. Its switch starts and stops the
   listener, so it opens and closes this machine's microphone. The card is off
   until you switch it on.
-- a **Voice Team** page (sidebar, under Voice): whether the microphone is open,
-  who is on the team with each member's kind, voice and permissions, adding
-  and removing members, and the settings file.
+- a **Voice Team** page (sidebar, under Voice). The top of it is the
+  conversation as it happens: the microphone's level, a card per member that
+  shows who is thinking and who is speaking, the sentence being spoken, and
+  what you asked and each reply, written out as it arrives for the assistants
+  that stream. Below it: who is on the team with each member's kind, voice
+  and permissions, adding and removing members, and the settings file.
 - `/api/mcbeak` in the Guaardvark server, which the page uses.
 
 Mr. McBeak still runs on its own from the same checkout. Nothing here changes
@@ -39,7 +42,7 @@ only one copy can hold the microphone.
 | `plugin/plugin.json` | Registers the service: id `mcbeak`, `127.0.0.1:8214`, off by default |
 | `plugin/scripts/start.sh` | Runs `mcbeak --listen --status-port 8214` with no terminal and waits for `/health` |
 | `plugin/scripts/stop.sh` | Stops that listener and checks it is gone; a copy run in a terminal is left alone |
-| `api/mcbeak_api.py` | `GET /api/mcbeak/status`, `GET` and `PUT` `/api/mcbeak/team` and `/api/mcbeak/settings` |
+| `api/mcbeak_api.py` | `GET /api/mcbeak/status` and `/api/mcbeak/live`, `GET` and `PUT` `/api/mcbeak/team` and `/api/mcbeak/settings` |
 | `bridge.py` | Reads and writes the two files for the API, in its own process with Mr. McBeak's Python |
 | `frontend/` | The Voice Team page |
 
@@ -58,10 +61,17 @@ choose another.
 
 The status endpoint answers on `127.0.0.1` only and reports the status, the
 version, whether the microphone is open, the team's names and the mode
-(`standalone` or `guaardvark`). The log Guaardvark shows for the plugin holds
-start, stop and error lines written by the two scripts. What was heard stays in
+(`standalone` or `guaardvark`) at `/health`. At `/live` it gives the Voice Team
+page the conversation under way: what you said to the team, each reply, and
+who is thinking or speaking. That is held in the listener's memory, not
+written anywhere by the page or the API, and Guaardvark passes it only to a
+browser on the machine itself. Speech that named no one is counted there,
+never quoted.
+
+The log Guaardvark shows for the plugin holds start, stop and error lines
+written by the two scripts. The conversation log stays in
 `~/.local/state/mcbeak/mcbeak.log`, and the listener's own warnings in
-`~/.local/state/mcbeak/plugin-listener.err`; neither is shown in the web UI.
+`~/.local/state/mcbeak/plugin-listener.err`; neither file is shown in the web UI.
 
 ## Another port
 

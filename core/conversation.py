@@ -6,8 +6,10 @@ from core.turn_context import TurnContext
 
 
 class Conversation:
-    def __init__(self, state, tts, dispatcher):
+    def __init__(self, state, tts, dispatcher, feed=None):
         self.state, self.tts, self.dispatcher = state, tts, dispatcher
+        # Optional core.live_feed.LiveFeed: who is thinking and speaking, for a screen
+        self.feed = feed
         self.on_cancel = None
         self.on_reset = None
         self.context = None
@@ -22,7 +24,9 @@ class Conversation:
         self.lock = threading.RLock()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="turn")
 
-    def cancel(self):
+    def cancel(self, replaced: bool = False):
+        """Stop the turn under way. `replaced` when a new turn is taking its
+        place, which the live feed shows as the new question, not an interruption."""
         with self.lock:
             if self.context:
                 self.context.cancel()
@@ -32,15 +36,19 @@ class Conversation:
                 self.on_cancel()
             self.tts.stop()
             self.state.finish_turn()
+            if self.feed and self.feed.interrupt() and not replaced:
+                self.feed.emit("interrupted")
 
     def submit(self, context, work, target=None, prompt=None, spoken_until=None):
         with self.lock:
-            self.cancel()
+            self.cancel(replaced=True)
             self.context = context
             self.pending = (target, prompt, context) if prompt else None
             if prompt:
                 self.last_sent = (target, prompt, context, spoken_until or time.monotonic())
             self.state.begin_turn()
+            if self.feed:
+                self.feed.begin(context.id)
 
             def run():
                 try:
@@ -51,6 +59,8 @@ class Conversation:
                         if self.context is context:
                             self.state.finish_turn()
                         self._answered(context)
+                    if self.feed:
+                        self.feed.end(context.id)
             self.future = self.executor.submit(run)
 
     def unanswered(self, target):
@@ -89,21 +99,33 @@ class Conversation:
             self.state.record_turn(member, prompt, reply)
             return True
 
-    def speak(self, text, voice, speaker, context):
+    def _shown(self, who, context):
+        """Keyword arguments that show `who` speaking on the live feed, sentence by sentence."""
+        if not (self.feed and who):
+            return {}
+        self.feed.speaking(context.id, who)
+        return {"on_sentence": lambda sentence: self.feed.speaking(context.id, who, sentence)}
+
+    def speak(self, text, voice, speaker, context, who=None):
+        """`who` is the member key whose reply this is, for the live feed."""
         with self.lock:
             if context.cancelled.is_set():
                 return
             self.last_reply = (text, voice, speaker)
-        self.tts.speak(text, voice_file=voice, speaker_id=speaker, context=context)
+        self.tts.speak(text, voice_file=voice, speaker_id=speaker, context=context, **self._shown(who, context))
+        if self.feed and who:
+            self.feed.idle(context.id, who)
         if not context.cancelled.is_set():
             context.reply_finished_at = time.monotonic()
 
-    def speak_stream(self, feed, voice, speaker, context):
+    def speak_stream(self, feed, voice, speaker, context, who=None):
         """Speak sentences from a SentenceFeed as they arrive."""
         if context.cancelled.is_set():
             return
         self.tts.speak("", voice_file=voice, speaker_id=speaker, context=context,
-                       sentences=feed.sentences(context))
+                       sentences=feed.sentences(context), **self._shown(who, context))
+        if self.feed and who:
+            self.feed.idle(context.id, who)
         with self.lock:
             self.last_reply = (feed.spoken, voice, speaker)
         if not context.cancelled.is_set():

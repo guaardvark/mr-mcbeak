@@ -7,6 +7,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlineOutlined";
 import PageLayout from "@/components/layout/PageLayout";
 import { BASE_URL, handleResponse } from "@/api/apiClient";
 import { enablePlugin, startPlugin, stopPlugin } from "@/api/pluginsService";
+import LiveStage from "./LiveStage";
 
 const PLUGIN_ID = "mcbeak";
 const STATUS_EVERY_MS = 5000;
@@ -19,13 +20,6 @@ const put = (path, body) =>
 // A Piper voice is one model file with numbered speakers; a Kokoro voice is a name.
 const voiceLabel = (row) =>
   row.voice && row.voice.endsWith(".onnx") ? `${row.voice.replace(/\.onnx$/, "")} #${row.voice_speaker}` : row.voice;
-
-const microphone = (status) => {
-  if (!status) return { label: "Checking…", color: "default" };
-  if (!status.running) return { label: "Not running", color: "default" };
-  if (status.listening) return { label: "Microphone open", color: "success" };
-  return { label: status.status === "starting" ? "Starting, microphone closed" : "Microphone closed", color: "warning" };
-};
 
 const VoiceTeamPage = () => {
   const [status, setStatus] = useState(null);
@@ -107,31 +101,15 @@ const VoiceTeamPage = () => {
     );
   }
 
-  const mic = microphone(status);
   const running = Boolean(status && status.running);
 
   return (
     <PageLayout title="Voice Team">
-      <Stack spacing={3} sx={{ maxWidth: 960 }}>
-        <Paper variant="outlined" sx={{ p: 2 }}>
-          <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Chip label={mic.label} color={mic.color} />
-            <Button variant="contained" disabled={busy || !status} onClick={() => switchListener(!running)}>
-              {running ? "Stop listening" : "Start listening"}
-            </Button>
-            {running && (
-              <Typography variant="body2" color="text.secondary">
-                Mr. McBeak {status.version}
-                {status.team && status.team.length > 0 ? `, answering to ${status.team.join(", ")}` : ""}
-              </Typography>
-            )}
-          </Stack>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            Starting opens this machine's microphone; stopping closes it. A copy started in a terminal without a
-            status port shows here as not running.
-          </Typography>
-          {switchError && <Alert severity="error" sx={{ mt: 1 }}>{switchError}</Alert>}
-        </Paper>
+      <Stack spacing={3} sx={{ maxWidth: 1100 }}>
+        <LiveStage
+          running={running} busy={busy} canSwitch={Boolean(status)} onSwitch={switchListener}
+          version={status && status.version} switchError={switchError}
+        />
 
         <Box>
           <Typography variant="h6" gutterBottom>Team</Typography>
@@ -183,7 +161,7 @@ const VoiceTeamPage = () => {
                   </TableBody>
                 </Table>
               </TableContainer>
-              <Stack direction="row" spacing={1} alignItems="flex-end" flexWrap="wrap" useFlexGap sx={{ mt: 2 }}>
+              <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 2, alignItems: "flex-end", flexWrap: "wrap" }}>
                 <TextField
                   size="small" label="Name" helperText="What you will call it out loud" value={added.name}
                   onChange={(e) => setAdded({ ...added, name: e.target.value })}
@@ -225,7 +203,7 @@ const VoiceTeamPage = () => {
                 placeholder={"emotion:\n  enabled: true"}
                 InputProps={{ sx: { fontFamily: "monospace", fontSize: 13 } }}
               />
-              <Stack direction="row" spacing={2} alignItems="center" sx={{ mt: 1 }}>
+              <Stack direction="row" spacing={2} sx={{ mt: 1, alignItems: "center" }}>
                 <Button variant="contained" disabled={busy || text === (settings.text || "")} onClick={saveSettings}>
                   Save settings
                 </Button>

@@ -1,6 +1,7 @@
 """Guaardvark's API for Mr. McBeak, under /api/mcbeak.
 
     GET       /status     the listener's /health, or {"running": false}
+    GET       /live       the conversation as it happens (the listener's /live), this machine only
     GET, PUT  /team       ~/.config/mcbeak/team.yaml, through core/team.py's rules
     GET, PUT  /settings   ~/.config/mcbeak/settings.yaml, checked as a start checks it
 
@@ -28,10 +29,13 @@ mcbeak_bp = Blueprint("mcbeak", __name__, url_prefix="/api/mcbeak")
 # The extension folder is usually a symlink into the checkout; resolve it to find the app.
 MCBEAK_ROOT = Path(__file__).resolve().parents[2]
 BRIDGE = MCBEAK_ROOT / "guaardvark" / "bridge.py"
-STATUS_URL = f"http://127.0.0.1:{int(os.environ.get('MCBEAK_STATUS_PORT') or 8214)}/health"
+LISTENER = f"http://127.0.0.1:{int(os.environ.get('MCBEAK_STATUS_PORT') or 8214)}"
+STATUS_URL = f"{LISTENER}/health"
 # The team and settings decide which programs a spoken word may run and with
 # what permissions, so they change only from a browser on this machine.
 NOT_HERE = "The voice team is changed at the machine itself. Open this page in a browser on that machine."
+# What was said and answered is shown where it was said.
+LIVE_NOT_HERE = "The live conversation shows on the machine itself. Open this page in a browser on that machine."
 # No proxy from the environment: the status endpoint is on this machine.
 _local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -68,6 +72,25 @@ def status():
     if not isinstance(health, dict):
         return success_response({"running": False})
     return success_response({**health, "running": True})
+
+
+@mcbeak_bp.route("/live", methods=["GET"])
+def live():
+    """What the listener is doing now and what was said since `since`. {"running": false}
+    when it is not up; {"running": true, "live": false} for a copy too old to say."""
+    if not auth_guard.request_is_from_this_machine():
+        return error_response(LIVE_NOT_HERE, 403)
+    since = request.args.get("since", default=0, type=int) or 0
+    try:
+        with _local.open(f"{LISTENER}/live?since={since}", timeout=2) as reply:
+            doc = json.loads(reply.read().decode("utf-8"))
+    except urllib.error.HTTPError:
+        return success_response({"running": True, "live": False})
+    except (urllib.error.URLError, OSError, ValueError):
+        return success_response({"running": False})
+    if not isinstance(doc, dict):
+        return success_response({"running": False})
+    return success_response({**doc, "running": True, "live": True})
 
 
 @mcbeak_bp.route("/team", methods=["GET"])

@@ -38,6 +38,7 @@ from core import approval
 from core import local_settings
 from core import team
 from core.sessions import SessionStore
+from core.live_feed import LiveFeed
 from core.speech_stream import SentenceFeed
 from core.council import build_prompt, run_council
 from core.single_instance import InstanceLock, describe, other_copies, stop_copies
@@ -335,7 +336,9 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
 
     # Answers from the first moment, so a host waiting on it sees "starting"
     # while the models load
-    live = {"status": "starting", "roster": None, "recorder": None}
+    live = {"status": "starting", "roster": None, "recorder": None, "state": None, "tts": None}
+    # The conversation as it happens, for a screen (core/live_feed.py); memory only
+    live_feed = LiveFeed()
     if status_port is not None:
         def status_state():
             roster, recorder = live["roster"], live["recorder"]
@@ -344,8 +347,41 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 "listening": bool(recorder and recorder.listening),
                 "team": [a.get("name", k) for k, a in roster.members.items()] if roster else [],
             }
+
+        def live_state(since: int):
+            roster, recorder, state, voice = live["roster"], live["recorder"], live["state"], live["tts"]
+            doing = live_feed.members()
+            members = []
+            for key, a in (roster.members.items() if roster else ()):
+                now = doing.get(key) or {}
+                members.append({
+                    "key": key, "name": a.get("name", key), "kind": team.kind_of(key, a),
+                    "state": now.get("state", "idle"), "text": now.get("text", ""),
+                    "saying": now.get("saying", ""), "since": now.get("since"),
+                    "sitting_out": roster.benched.get(key) or "",
+                })
+            attention = None
+            if state and state.active_assistant and state.is_in_active_window():
+                target = state.active_assistant
+                left = None if state.busy else max(
+                    0.0, state.active_timeout_seconds - (time.monotonic() - state.last_interaction_time))
+                attention = {"target": target, "name": "Team" if target == "team" else roster.names.get(target, target),
+                             "seconds_left": left}
+            return {
+                "status": live["status"], "started": live_feed.started, "seq": live_feed.seq, "now": time.time(),
+                "turn": live_feed.turn,
+                "name": app_name(config),
+                "microphone": {"open": bool(recorder and recorder.listening),
+                               "hearing": bool(recorder and recorder.hearing),
+                               "levels": [round(v, 4) for v in recorder.recent_levels] if recorder else []},
+                "attention": attention,
+                "speaking": bool(voice and voice.is_playing),
+                "members": members,
+                "groups": [roster.names[k] for k in roster.groups] if roster else [],
+                "events": live_feed.since(since),
+            }
         try:
-            bound = StatusServer(status_port, status_state).start()
+            bound = StatusServer(status_port, status_state, live_state).start()
             logger.info(f"Status endpoint on http://127.0.0.1:{bound}/health")
         except OSError as err:
             logger.error(f"Status port {status_port} could not be opened ({err}); listening without it")
@@ -356,6 +392,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         active_timeout_seconds=system_cfg.get("active_timeout_seconds", 30.0),
         default_assistant=system_cfg.get("default_assistant", "claude")
     )
+    live["state"] = state_mgr
     council_cfg = config.get("council", {}) or {}
     sessions = None
     if system_cfg.get("remember_conversations", True) and not use_tmux:
@@ -398,6 +435,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         playback_speed=float(tts_cfg.get("playback_speed", 1.0)),
         extra_model_dirs=tts_cfg.get("extra_model_dirs") or [],
     )
+    live["tts"] = tts
     dispatcher = roster.dispatcher
     # Load every voice now (Kokoro's model and phonemizer took ~0.7 s on first
     # use), so the first reply is not slower than the rest
@@ -410,7 +448,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             except Exception as err:
                 logger.warning(f"Voice {adapter.voice_file} for {adapter.name} failed to load: {err}")
     load_voices(dispatcher.members())
-    conversation = Conversation(state_mgr, tts, dispatcher)
+    conversation = Conversation(state_mgr, tts, dispatcher, feed=live_feed)
     # tmux treats "." and ":" as target separators, so the session name is letters, digits and dashes
     tmux = TmuxBridge(session_name=re.sub(r"[^a-z0-9]+", "-", app_name(config).lower()).strip("-") or "voice-cockpit")
     # A question about the team itself waiting for a spoken yes: (asked at, action, name, kind)
@@ -433,15 +471,22 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         except Exception as err:
             logger.error(f"Tone model failed to load ({err}); tone of voice is off")
 
+    def show_live_reply(member: str, reply: str, context=None):
+        """A reply on the terminal and on the live feed."""
+        show_reply(display_names.get(member, member), reply)
+        live_feed.emit("reply", member=member, name=display_names.get(member, member), text=reply.strip(),
+                       turn=context.id if context else None,
+                       seconds=context.answered.get(member) if context else None)
+
     def speak_reply(member: str, reply: str, voice_file: str, speaker_id: int, announce: bool = False, context=None):
         if context and context.cancelled.is_set():
             return
-        show_reply(display_names.get(member, member), reply)
+        show_live_reply(member, reply, context)
         spoken = extract_speakable_text(reply)
         if announce:
             spoken = f"{display_names.get(member, member)} says: {spoken}"
         logger.info(f"Speaking ({member}): {spoken!r}")
-        conversation.speak(spoken, voice_file, speaker_id, context)
+        conversation.speak(spoken, voice_file, speaker_id, context, who=member)
 
     if use_tmux:
         if tmux.is_available:
@@ -458,6 +503,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         adapter = dispatcher.adapters.get(target) or dispatcher.adapters.get(state_mgr.default_assistant) \
             or dispatcher.members()[0]
         show_reply(app_name(config), text)
+        live_feed.emit("reply", member="", name=app_name(config), text=text, turn=None, seconds=None)
         logger.info(f"Speaking ({app_name(config)}): {text!r}")
         conversation.submit(TurnContext(), lambda ctx: conversation.speak(
             text, adapter.voice_file, adapter.voice_speaker, ctx))
@@ -526,6 +572,23 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         return True
 
     keep_unaddressed = bool(system_cfg.get("log_unaddressed_speech", False))
+    # A name on its own gets a reply; False goes back to a chime and a silent wait
+    reply_to_name = bool(system_cfg.get("reply_to_name", True))
+
+    # Silence asked for after a name on its own before it is passed on. With the
+    # 0.6 s pause that ends a finished-sounding turn, the name is followed by about
+    # 1.5 s of quiet. Chosen, not measured: long enough that "Hey Grok ... what
+    # time is it" goes as one question, short enough that a greeting is not slow.
+    name_grace_s = 0.8
+
+    def called(target) -> str:
+        """What a name on its own is passed on as: "Hey Grok.", "Hey team." """
+        if target == "team":
+            return "Hey team."
+        if target in roster.groups:
+            return f"Hey {display_names[target]}."
+        words = (roster.members.get(target) or {}).get("wake_words") or [display_names.get(target, target)]
+        return f"Hey {bare_name(words[0])}."
 
     def report_if_unheard(target, shown_name):
         """After a name on its own, say so when the follow-up window passes
@@ -570,6 +633,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 else:
                     logger.info(f"Heard {len(text.split())} words with no name; not logged")
                 show_note(f'heard, no name: "{text}"')
+                live_feed.emit("unaddressed", words=len(text.split()))
                 return
 
             logger.info(f"🎙️  Heard ({dur:.2f}s): \"{text}\"")
@@ -589,19 +653,33 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             if conversation.control(prompt, target):
                 held.drop(target)
                 show_note(f'"{prompt}"')
+                live_feed.emit("control", name=shown_name, text=prompt)
                 return
 
             if system_cfg.get("sound_cues", True) and not state_mgr.busy and not tts.is_playing:
                 tts.play_sound_cue("chime")
 
+            name_only = False
+            if not prompt and reply_to_name and not use_tmux and not held.pending(target):
+                # A name on its own is passed on as a greeting, so whoever was
+                # called answers. A question that follows within a few seconds
+                # joins it below, as words after any pause do. (A canned spoken
+                # "yes?" was tried first and ate that question as self-echo.)
+                prompt, name_only = called(target), True
+                logger.info(f"{target} called by name alone; passed on as {prompt!r}")
+
             if not prompt:
                 conversation.cancel()
-                # Name-only wake: chime + listen. A spoken ack ate the follow-up
-                # ("Hey <name>" → TTS → user's command discarded as self-echo).
                 show_note(f"{shown_name} is listening")
+                live_feed.emit("wake", target=target, name=shown_name)
                 logger.info(f"{target} listening (30s follow-up window, no spoken ack)")
                 report_if_unheard(target, shown_name)
                 return
+
+            def show_asked(how: str = ""):
+                show_you(shown_name, prompt, how)
+                live_feed.emit("ask", turn=context.id, target=target, name=shown_name, text=prompt, how=how,
+                               members=roster.answering(target) if roster.is_group(target) else [target])
 
             # An answer to "Should it go ahead?" re-runs the held actions or drops
             # them; anything else is a new request and the question lapses
@@ -610,9 +688,9 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 said = approval.answer(prompt)
                 actions = held.take(target)
                 if said is False:
-                    show_you(shown_name, prompt)
+                    show_asked()
                     adapter = dispatcher.adapters.get(target)
-                    show_reply(shown_name, "Okay, I won't.")
+                    show_live_reply(target, "Okay, I won't.")
                     logger.info(f"Speaking ({target}): \"Okay, I won't.\"")
                     conversation.submit(TurnContext(), lambda ctx: conversation.speak(
                         "Okay, I won't.", adapter.voice_file, adapter.voice_speaker, ctx))
@@ -640,11 +718,26 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             if earlier:
                 prompt = f"{earlier} {prompt}"
                 logger.info(f"Joining with the previous question for {target} ({how})")
-                show_you(shown_name, prompt, ", ".join(x for x in (how, tone) if x))
-            else:
-                show_you(shown_name, prompt, tone)
+                name_only = False
+                show_asked(", ".join(x for x in (how, tone) if x))
+            elif not name_only:
+                show_asked(tone)
 
             def execute_turn(context):
+                if name_only:
+                    # More words right after the name are the question itself:
+                    # leave this turn unsent and let them arrive as one question
+                    until = time.monotonic() + name_grace_s
+                    while time.monotonic() < until and not context.cancelled.is_set():
+                        if recorder.hearing:
+                            logger.info(f"{target}: more speech after the name; waiting for the question")
+                            live_feed.emit("wake", target=target, name=shown_name)
+                            context.cancel()
+                            return
+                        time.sleep(0.05)
+                    if context.cancelled.is_set():
+                        return
+                    show_asked(tone)
                 # Soft pulse while the assistant works (first after 1.5 s), so a long
                 # wait does not sound like a dead microphone
                 cue_on = system_cfg.get("sound_cues", True) and system_cfg.get("thinking_cue", True) and not use_tmux
@@ -673,12 +766,21 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                                 return
                             speak_reply(member, reply, voice_file, speaker_id, announce=True, context=context)
 
+                        def ask_member(member, full, context=context):
+                            live_feed.thinking(context.id, member)
+                            result = dispatcher.dispatch(
+                                member, full, context=context,
+                                on_text=lambda piece: live_feed.typing(context.id, member, piece or ""))
+                            context.note_answer(member)
+                            live_feed.ready(context.id, member, result[0])
+                            return result
+
                         answering = roster.answering(target)
                         if not answering:
                             say("Nobody on the team can answer right now. Say who is on the team to hear why.")
                             return
                         run_council(
-                            prompt, answering, display_names, dispatcher.dispatch, transcript_for,
+                            prompt, answering, display_names, ask_member, transcript_for,
                             parallel=bool(council_cfg.get("parallel", True)), context=context,
                             reply_order=council_cfg.get("reply_order", "completion"), on_reply=on_reply,
                             tone=tone, roles={m: dispatcher.adapters[m].role for m in answering},
@@ -697,7 +799,12 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                                                    role=getattr(adapter, "role", ""))
                         if approving and adapter is not None:
                             adapter.approve_next = approving
+                        live_feed.thinking(context.id, target)
+                        streams = getattr(adapter, "streams", False)
                         feed, live = None, {}
+
+                        def on_text(piece):
+                            live_feed.typing(context.id, target, piece or "")
 
                         def finish_speech():
                             # The log's only copy of a reply that was spoken as it arrived
@@ -705,10 +812,11 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                             if feed.delivered:
                                 cut = ", interrupted" if context.cancelled.is_set() else ""
                                 logger.info(f"Spoke ({target}) as the reply arrived{cut}: {feed.delivered!r}")
-                        if speak_early and getattr(adapter, "streams", False):
+                        if speak_early and streams:
                             feed = SentenceFeed(max_sentences=3)
 
                             def on_text(piece):
+                                live_feed.typing(context.id, target, piece or "")
                                 if piece is None:
                                     feed.mute()
                                     return
@@ -717,10 +825,13 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                                     logger.info(f"Speaking ({target}) as the reply arrives")
                                     live["speech"] = threading.Thread(
                                         target=conversation.speak_stream, name="reply-speech", daemon=True,
-                                        args=(feed, adapter.voice_file, adapter.voice_speaker, context))
+                                        args=(feed, adapter.voice_file, adapter.voice_speaker, context),
+                                        kwargs={"who": target})
                                     live["speech"].start()
                         response, voice_file, speaker_id = dispatcher.dispatch(
-                            target, full_prompt, context=context, on_text=on_text if feed else None)
+                            target, full_prompt, context=context, on_text=on_text if streams else None)
+                        context.note_answer(target)
+                        live_feed.ready(context.id, target, response)
                         stop_cue()
                         if feed:
                             feed.close()
@@ -741,7 +852,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                         if "speech" in live:
                             # Already being spoken: show it, keep the turn, wait for the voice
                             if conversation.record_turn(target, prompt, response, context):
-                                show_reply(display_names.get(target, target), response)
+                                show_live_reply(target, response, context)
                             finish_speech()
                         elif conversation.record_turn(target, prompt, response, context):
                             speak_reply(target, response, voice_file, speaker_id, context=context)

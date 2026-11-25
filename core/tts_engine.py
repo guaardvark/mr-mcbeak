@@ -187,10 +187,12 @@ class TTSEngine:
         context=None,
         block: bool = True,
         sentences=None,
+        on_sentence=None,
     ):
         """
         Synthesize and speak text. If sentence_streaming is enabled, synthesizes
         and plays sentence-by-sentence for minimal first-audible-speech latency.
+        on_sentence(text) is called as each sentence starts to play.
         """
         if sentences is None:
             # sentences, when given, are already cleaned and may still be
@@ -223,6 +225,9 @@ class TTSEngine:
             chunks: queue.Queue = queue.Queue(maxsize=8)
             done, stop = object(), threading.Event()
 
+            class Starts(str):
+                """Queued ahead of a sentence's audio: the sentence about to play."""
+
             def halted():
                 return stop.is_set() or self._cancelled(epoch, context)
 
@@ -240,6 +245,8 @@ class TTSEngine:
                         if halted():
                             return
                         try:
+                            if on_sentence:
+                                offer(Starts(sent))
                             for chunk in voice.synthesize(sent, syn_config=syn_cfg):
                                 offer(chunk)
                                 if halted():
@@ -266,6 +273,12 @@ class TTSEngine:
                     if self._cancelled(epoch, context):
                         completed = False
                         break
+                    if isinstance(chunk, Starts):
+                        try:
+                            on_sentence(str(chunk))
+                        except Exception as e:
+                            logger.error(f"Sentence callback failed: {e}")
+                        continue
                     if context:
                         context.first_audio()
                     stream = self._stream_for(stream, chunk.sample_rate)

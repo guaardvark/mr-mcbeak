@@ -1,13 +1,22 @@
 """A status endpoint for a host program that starts and watches the listener.
 
 Off unless a port is given (`--status-port N` or $MCBEAK_STATUS_PORT). It
-binds to 127.0.0.1 only and answers one request, `GET /health`:
+binds to 127.0.0.1 only and answers two requests.
+
+`GET /health`:
 
     {"status": "ok", "version": "0.1.0", "listening": true,
      "team": ["Claude Code", "Grok"], "integration": {"mode": "standalone"}}
 
 `status` is "starting" until the microphone is open. Only the fields above are
-ever sent: nothing that was heard or said goes through here.
+sent there: nothing that was heard or said.
+
+`GET /live?since=N` is the conversation as it happens, for a screen on this
+machine: each member's state and reply text, the microphone level, and the
+questions and replies numbered after N (core/live_feed.py). It carries what
+was said to the team and what the team answered; speech that named no one is
+only counted. It is held in memory and goes nowhere but to whoever asks this
+address.
 """
 import json
 import logging
@@ -15,6 +24,7 @@ import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Mapping, Optional
+from urllib.parse import parse_qs, urlsplit
 
 from core.version import __version__
 
@@ -58,15 +68,29 @@ def health(state: Mapping) -> dict:
 
 
 class StatusServer:
-    """Serves /health on the loopback interface from a daemon thread."""
+    """Serves /health, and /live when `live` is given, on the loopback
+    interface from a daemon thread. `live(since)` returns the /live document."""
 
-    def __init__(self, port: int, state: Callable[[], Mapping]):
+    def __init__(self, port: int, state: Callable[[], Mapping], live: Optional[Callable[[int], Mapping]] = None):
         self._state = state
+        self._live = live
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                if self.path.split("?", 1)[0] != "/health":
+                url = urlsplit(self.path)
+                if url.path == "/live" and owner._live is not None:
+                    try:
+                        since = int((parse_qs(url.query).get("since") or ["0"])[0])
+                    except ValueError:
+                        since = 0
+                    try:
+                        body = dict(owner._live(since))
+                    except Exception:
+                        logger.exception("Status endpoint could not read the live conversation")
+                        return self._send(500, {"error": "live view unavailable"})
+                    return self._send(200, body)
+                if url.path != "/health":
                     return self._send(404, {"error": "not found"})
                 try:
                     body = health(owner._state())

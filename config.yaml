@@ -6,6 +6,9 @@ system:
   default_assistant: "claude"     # Who "Mr. McBeak ..." goes to before any assistant has been used
   log_level: "INFO"
   log_unaddressed_speech: false    # Also write speech that named no one to the log (a phone call, the room)
+  reply_to_name: true              # A name on its own ("Hey Grok.") is passed on as a greeting, so whoever you
+                                   # called answers; a question that follows joins it. false = chime, then a
+                                   # silent 30 s wait for the question
   sound_cues: true                 # Play chimes on wake-word and turn completion
   thinking_cue: true               # Soft pulse while an assistant is working (needs sound_cues)
   thinking_cue_every: 3            # Seconds between pulses; the first comes after half of this

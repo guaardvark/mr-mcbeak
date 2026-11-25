@@ -1,0 +1,387 @@
+// The conversation as it happens: who was called, who is thinking, the reply as it is
+// written and the sentence being spoken. Everything shown comes from the listener's
+// live feed (GET /api/mcbeak/live); nothing here is animated on a guess.
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Box, Button, Chip, Paper, Tooltip, Typography } from "@mui/material";
+import { alpha, keyframes } from "@mui/material/styles";
+import MicIcon from "@mui/icons-material/Mic";
+import MicOffIcon from "@mui/icons-material/MicOff";
+import { BASE_URL } from "@/api/apiClient";
+
+const POLL_MS = 250;
+const IDLE_POLL_MS = 2000;
+const KEEP_EVENTS = 200;
+// One colour per member, by place on the team, so a voice keeps its colour all session.
+const COLOURS = ["#6ea8fe", "#ff9f6b", "#4fd1a1", "#e58bd8", "#f2c94c", "#5fd0e6", "#ff7a8a", "#a78bfa"];
+// A frame this loud fills the meter; speech at the desk microphone measured about 0.1.
+const FULL_LEVEL = 0.12;
+
+const spin = keyframes({ to: { transform: "rotate(360deg)" } });
+const bounce = keyframes({ "0%, 100%": { transform: "scaleY(0.25)" }, "50%": { transform: "scaleY(1)" } });
+const blink = keyframes({ "0%, 49%": { opacity: 1 }, "50%, 100%": { opacity: 0 } });
+const rise = keyframes({ from: { opacity: 0, transform: "translateY(6px)" }, to: { opacity: 1, transform: "none" } });
+const calm = { "@media (prefers-reduced-motion: reduce)": { animation: "none" } };
+
+/** Polls the live feed. Returns the latest document, the events so far and why it is missing, if it is. */
+const useLive = () => {
+  const [doc, setDoc] = useState(null);
+  const [events, setEvents] = useState([]);
+  const [problem, setProblem] = useState(null);
+  const cursor = useRef({ started: null, seq: 0 });
+
+  useEffect(() => {
+    let stopped = false;
+    let timer = null;
+    const again = (ms) => { if (!stopped) timer = setTimeout(tick, ms); };
+    const tick = async () => {
+      if (document.hidden) return again(IDLE_POLL_MS);
+      let next = IDLE_POLL_MS;
+      try {
+        const reply = await fetch(`${BASE_URL}/mcbeak/live?since=${cursor.current.seq}`);
+        if (stopped) return undefined;
+        if (reply.status === 404) {
+          setProblem("old-server");
+        } else if (reply.status === 403) {
+          setProblem("not-here");
+        } else if (reply.ok) {
+          const body = await reply.json();
+          const live = body.data || body;
+          if (!live.running) {
+            setProblem(null);
+            setDoc(null);
+          } else if (live.live === false) {
+            setProblem("old-listener");
+          } else {
+            setProblem(null);
+            if (cursor.current.started !== live.started) {
+              // A restarted listener numbers its events from one again.
+              cursor.current = { started: live.started, seq: 0 };
+              setEvents([]);
+              return again(0);
+            }
+            if (live.events && live.events.length) {
+              cursor.current.seq = live.events[live.events.length - 1].seq;
+              setEvents((have) => [...have, ...live.events].slice(-KEEP_EVENTS));
+            }
+            setDoc(live);
+            next = POLL_MS;
+          }
+        }
+      } catch {
+        if (stopped) return undefined;
+        setDoc(null);
+      }
+      return again(next);
+    };
+    tick();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, []);
+
+  return { doc, events, problem };
+};
+
+const initials = (name) => (name || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+const seconds = (n) => (n == null ? "" : `${n < 10 ? n.toFixed(1) : Math.round(n)} s`);
+
+const Bars = ({ colour, count = 5, height = 18 }) => (
+  <Box sx={{ display: "flex", alignItems: "center", gap: "3px", height }} aria-hidden>
+    {Array.from({ length: count }, (_, i) => (
+      <Box
+        key={i}
+        sx={{
+          width: 3, height: "100%", borderRadius: 2, bgcolor: colour, transformOrigin: "center",
+          animation: `${bounce} ${0.7 + (i % 3) * 0.18}s ease-in-out ${i * 0.09}s infinite`, ...calm,
+        }}
+      />
+    ))}
+  </Box>
+);
+
+/** The microphone's own level, frame by frame, as the listener measured it. */
+const MicMeter = ({ microphone, running }) => {
+  const levels = (microphone && microphone.levels) || [];
+  const open = Boolean(running && microphone && microphone.open);
+  const hearing = Boolean(open && microphone.hearing);
+  return (
+    <Box
+      sx={(theme) => ({
+        display: "flex", alignItems: "center", gap: 1.5, px: 2, py: 1.25, borderRadius: 999, minWidth: 220,
+        border: `1px solid ${hearing ? theme.palette.success.main : theme.palette.divider}`,
+        bgcolor: hearing ? alpha(theme.palette.success.main, 0.1) : "transparent", transition: "all 200ms",
+      })}
+    >
+      {open ? <MicIcon color={hearing ? "success" : "action"} /> : <MicOffIcon color="disabled" />}
+      <Box sx={{ display: "flex", alignItems: "center", gap: "2px", height: 28, flex: 1 }} aria-hidden>
+        {Array.from({ length: 24 }, (_, i) => {
+          const level = open ? levels[levels.length - 24 + i] || 0 : 0;
+          return (
+            <Box
+              key={i}
+              sx={(theme) => ({
+                flex: 1, borderRadius: 1, minHeight: 2, transition: "height 120ms linear",
+                height: `${Math.max(6, Math.min(100, (level / FULL_LEVEL) * 100))}%`,
+                bgcolor: hearing ? theme.palette.success.main : theme.palette.text.disabled,
+              })}
+            />
+          );
+        })}
+      </Box>
+    </Box>
+  );
+};
+
+const headline = (doc, running) => {
+  if (!running) return { title: "Not listening", detail: "Start listening to open this machine's microphone." };
+  if (!doc) return { title: "Starting", detail: "Loading the speech models." };
+  if (!doc.microphone.open) return { title: "Starting", detail: "The microphone is not open yet." };
+  const speaking = doc.members.filter((m) => m.state === "speaking");
+  const thinking = doc.members.filter((m) => m.state === "thinking");
+  if (speaking.length) return { title: `${speaking[0].name} is speaking`, detail: "Talk over the reply to stop it." };
+  if (thinking.length) {
+    const names = thinking.map((m) => m.name);
+    return {
+      title: names.length === 1 ? `${names[0]} is thinking` : `${names.length} are thinking`,
+      detail: names.length > 1 ? names.join(", ") : "",
+    };
+  }
+  if (doc.microphone.hearing) return { title: "Hearing you", detail: "" };
+  if (doc.attention) {
+    const left = doc.attention.seconds_left;
+    return {
+      title: `${doc.attention.name} is listening`,
+      detail: left == null ? "" : `Keep talking without a name for ${Math.ceil(left)} s.`,
+    };
+  }
+  return { title: "Waiting for a name", detail: 'Say "Hey team", or "Hey" and a name.' };
+};
+
+const stateLabel = (member, now) => {
+  if (member.sitting_out) return "Sitting out";
+  const since = member.since && now ? Math.max(0, now - member.since) : null;
+  if (member.state === "thinking") return `Thinking ${seconds(since)}`.trim();
+  if (member.state === "ready") return "Has an answer";
+  if (member.state === "speaking") return "Speaking";
+  return "";
+};
+
+const MemberCard = ({ member, colour, now, called }) => {
+  const active = member.state !== "idle";
+  const card = (
+    <Box
+      sx={(theme) => ({
+        display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75, p: 1.5, width: 132,
+        borderRadius: 3, border: `1px solid ${active || called ? alpha(colour, 0.7) : theme.palette.divider}`,
+        bgcolor: active ? alpha(colour, 0.1) : "transparent", opacity: member.sitting_out ? 0.45 : 1,
+        transition: "all 250ms",
+      })}
+    >
+      <Box sx={{ position: "relative", width: 64, height: 64 }}>
+        {member.state === "thinking" && (
+          <Box
+            sx={{
+              position: "absolute", inset: -4, borderRadius: "50%",
+              background: `conic-gradient(${colour}, ${alpha(colour, 0)} 70%)`,
+              animation: `${spin} 1.1s linear infinite`, ...calm,
+            }}
+          />
+        )}
+        <Box
+          sx={(theme) => ({
+            position: "absolute", inset: 0, borderRadius: "50%", display: "flex", alignItems: "center",
+            justifyContent: "center", fontWeight: 700, fontSize: 20, color: colour,
+            bgcolor: theme.palette.background.paper, border: `2px solid ${colour}`,
+            boxShadow: member.state === "speaking" || member.state === "ready" ? `0 0 18px ${alpha(colour, 0.7)}` : "none",
+          })}
+        >
+          {member.state === "speaking" ? <Bars colour={colour} /> : initials(member.name)}
+        </Box>
+      </Box>
+      <Typography variant="subtitle2" noWrap sx={{ maxWidth: "100%" }}>{member.name}</Typography>
+      <Typography variant="caption" sx={{ color: active ? colour : "text.secondary", minHeight: 18 }}>
+        {stateLabel(member, now) || (called ? "Listening" : member.kind)}
+      </Typography>
+    </Box>
+  );
+  return member.sitting_out ? <Tooltip title={`Sitting out: ${member.sitting_out}`}>{card}</Tooltip> : card;
+};
+
+/** The sentence being spoken now, large, in the speaker's colour. */
+const Caption = ({ member, colour }) => (
+  <Box sx={{ minHeight: 96, display: "flex", flexDirection: "column", justifyContent: "center", textAlign: "center", px: 2 }}>
+    {member && member.saying ? (
+      <Box key={`${member.key}-${member.saying}`} sx={{ animation: `${rise} 220ms ease-out`, ...calm }}>
+        <Typography variant="overline" sx={{ color: colour, letterSpacing: 2 }}>{member.name}</Typography>
+        <Typography sx={{ fontSize: { xs: 20, md: 26 }, fontWeight: 600, lineHeight: 1.3 }}>
+          {/* In a team reply the voice leads with "<name> says:"; the label above already names the speaker. */}
+          {member.saying.startsWith(`${member.name} says: `) ? member.saying.slice(member.name.length + 7) : member.saying}
+        </Typography>
+      </Box>
+    ) : null}
+  </Box>
+);
+
+const Note = ({ children }) => (
+  <Typography variant="caption" sx={{ alignSelf: "center", color: "text.secondary", py: 0.25 }}>{children}</Typography>
+);
+
+const Bubble = ({ name, colour, side = "left", meta, children, live }) => (
+  <Box
+    sx={(theme) => ({
+      alignSelf: side === "right" ? "flex-end" : "flex-start", maxWidth: "min(720px, 86%)", px: 1.75, py: 1,
+      borderRadius: 2.5, animation: `${rise} 200ms ease-out`, ...calm,
+      bgcolor: side === "right" ? alpha(theme.palette.primary.main, 0.14) : alpha(colour || theme.palette.text.primary, 0.08),
+      borderLeft: side === "right" ? "none" : `3px solid ${colour || theme.palette.divider}`,
+      outline: live ? `1px dashed ${alpha(colour || theme.palette.text.primary, 0.5)}` : "none",
+    })}
+  >
+    <Box sx={{ display: "flex", alignItems: "baseline", gap: 1, mb: 0.25 }}>
+      <Typography variant="caption" sx={{ fontWeight: 700, color: colour || "primary.main" }}>{name}</Typography>
+      {meta && <Typography variant="caption" sx={{ color: "text.secondary" }}>{meta}</Typography>}
+    </Box>
+    <Typography variant="body1" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{children}</Typography>
+  </Box>
+);
+
+const Caret = ({ colour }) => (
+  <Box
+    component="span"
+    sx={{
+      display: "inline-block", width: 8, height: "1em", ml: 0.5, verticalAlign: "text-bottom", bgcolor: colour,
+      animation: `${blink} 1s step-end infinite`, ...calm,
+    }}
+  />
+);
+
+const Transcript = ({ events, doc, colourOf }) => {
+  const box = useRef(null);
+  const pinned = useRef(true);
+  const answered = useMemo(() => {
+    const set = new Set();
+    events.forEach((e) => { if (e.type === "reply" && e.turn) set.add(`${e.turn}/${e.member}`); });
+    return set;
+  }, [events]);
+  // Members whose reply has text and is not yet in the history below; the cards show who is still thinking.
+  const writing = doc
+    ? doc.members.filter((m) => m.state !== "idle" && m.text && !answered.has(`${doc.turn}/${m.key}`))
+    : [];
+  const liveText = writing.map((m) => m.text.length).join(",");
+
+  useEffect(() => {
+    const el = box.current;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+  }, [events.length, liveText, writing.length]);
+
+  const onScroll = () => {
+    const el = box.current;
+    pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
+  return (
+    <Box
+      ref={box} onScroll={onScroll}
+      sx={{ display: "flex", flexDirection: "column", gap: 1, overflowY: "auto", height: { xs: 320, md: "42vh" }, minHeight: 260, p: 2 }}
+    >
+      {events.length === 0 && writing.length === 0 && (
+        <Note>Nothing said yet. What you ask the team and what each member answers shows here.</Note>
+      )}
+      {events.map((e) => {
+        if (e.type === "ask") {
+          return (
+            <Bubble key={e.seq} side="right" name={`You to ${e.name}`} meta={e.how}>{e.text}</Bubble>
+          );
+        }
+        if (e.type === "reply") {
+          return (
+            <Bubble key={e.seq} name={e.name} colour={colourOf(e.member)} meta={e.seconds != null ? `answered in ${seconds(e.seconds)}` : ""}>
+              {e.text}
+            </Bubble>
+          );
+        }
+        if (e.type === "wake") return <Note key={e.seq}>{e.name} heard its name and is listening</Note>;
+        if (e.type === "unaddressed") {
+          return <Note key={e.seq}>Heard {e.words} {e.words === 1 ? "word" : "words"} with no name; not passed on</Note>;
+        }
+        if (e.type === "control") return <Note key={e.seq}>You said "{e.text}"</Note>;
+        if (e.type === "interrupted") return <Note key={e.seq}>Interrupted</Note>;
+        return null;
+      })}
+      {writing.map((m) => {
+        const colour = colourOf(m.key);
+        const waiting = m.state === "ready" ? "waiting to speak" : m.state === "speaking" ? "speaking" : "writing";
+        return (
+          <Bubble key={`live-${m.key}`} name={m.name} colour={colour} meta={waiting} live>
+            {m.text}
+            {m.state === "thinking" && <Caret colour={colour} />}
+          </Bubble>
+        );
+      })}
+    </Box>
+  );
+};
+
+const PROBLEMS = {
+  "old-server": "Guaardvark has not loaded the live view yet. Restart Guaardvark, then open this page again.",
+  "old-listener": "The listener that is running predates the live view. Stop listening and start it again.",
+  "not-here": "The live conversation shows on the machine itself. Open this page in a browser on that machine.",
+};
+
+const LiveStage = ({ running, busy, canSwitch, onSwitch, version, switchError }) => {
+  const { doc, events, problem } = useLive();
+  const live = running ? doc : null;
+  const colours = useMemo(() => {
+    const map = {};
+    ((doc && doc.members) || []).forEach((m, i) => { map[m.key] = COLOURS[i % COLOURS.length]; });
+    return map;
+  }, [doc]);
+  const colourOf = (key) => colours[key];
+  const head = headline(live, running);
+  const speaker = live ? live.members.find((m) => m.state === "speaking" && m.saying) : null;
+  const target = live && live.attention ? live.attention.target : null;
+  const called = (key) => Boolean(target) && (target === key || target === "team");
+
+  return (
+    <Paper
+      variant="outlined"
+      sx={(theme) => ({
+        overflow: "hidden", borderRadius: 3,
+        background: `radial-gradient(1200px 320px at 50% -80px, ${alpha(theme.palette.primary.main, 0.16)}, transparent 70%)`,
+      })}
+    >
+      <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 2, p: 2 }}>
+        <MicMeter microphone={live && live.microphone} running={running} />
+        <Box sx={{ flex: 1, minWidth: 200 }}>
+          <Typography variant="h6" sx={{ lineHeight: 1.2 }}>{head.title}</Typography>
+          <Typography variant="body2" sx={{ color: "text.secondary", minHeight: 20 }}>{head.detail}</Typography>
+        </Box>
+        {running && version && <Chip size="small" variant="outlined" label={`Mr. McBeak ${version}`} />}
+        <Button variant={running ? "outlined" : "contained"} disabled={busy || !canSwitch} onClick={() => onSwitch(!running)}>
+          {running ? "Stop listening" : "Start listening"}
+        </Button>
+      </Box>
+      {switchError && <Alert severity="error" sx={{ mx: 2, mb: 1 }}>{switchError}</Alert>}
+      {running && problem && <Alert severity="info" sx={{ mx: 2, mb: 2 }}>{PROBLEMS[problem]}</Alert>}
+
+      {live && (
+        <>
+          <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1.5, px: 2, pt: 1 }}>
+            {live.members.map((m) => (
+              <MemberCard key={m.key} member={m} colour={colourOf(m.key)} now={live.now} called={called(m.key)} />
+            ))}
+          </Box>
+          <Caption member={speaker} colour={speaker ? colourOf(speaker.key) : undefined} />
+          <Box sx={{ borderTop: 1, borderColor: "divider" }}>
+            <Transcript events={events} doc={live} colourOf={colourOf} />
+          </Box>
+        </>
+      )}
+      {!running && (
+        <Typography variant="body2" sx={{ color: "text.secondary", px: 2, pb: 2 }}>
+          Starting opens this machine's microphone; stopping closes it. A copy started in a terminal without a status
+          port shows here as not running.
+        </Typography>
+      )}
+    </Paper>
+  );
+};
+
+export default LiveStage;
