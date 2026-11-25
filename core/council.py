@@ -4,6 +4,7 @@ each member sees what the others said recently, and the replies are spoken one
 after another in each member's own voice.
 """
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -49,7 +50,12 @@ def build_prompt(prompt: str, assistant_id: str, display_name: str, transcript: 
     if transcript:
         parts.append("Recent conversation (other participants; your own turns are in your session):\n"
                      f"{transcript}\n")
-    parts.append(f"User: {prompt}" if (council or transcript or (role and hint)) else prompt)
+    if transcript and not council:
+        # The name the user called is not in `prompt`; without it, a question that
+        # follows someone else's exchange reads as meant for them
+        parts.append(f"User, to you ({display_name}): {prompt}")
+    else:
+        parts.append(f"User: {prompt}" if (council or (role and hint)) else prompt)
     return "\n".join(parts)
 
 
@@ -103,6 +109,11 @@ def run_council(
         pool = ThreadPoolExecutor(max_workers=len(members))
         futures = {pool.submit(ask, m): m for m in members}
         pending = set(futures)
+        # When each reply arrived, so replies that came in while another was
+        # being spoken are still spoken fastest first
+        finished = {}
+        for future in futures:
+            future.add_done_callback(lambda f: finished.setdefault(f, time.monotonic()))
         try:
             ordered = list(futures)
             while pending and not (context and context.cancelled.is_set()):
@@ -112,7 +123,7 @@ def run_council(
                     from concurrent.futures import wait, FIRST_COMPLETED
                     wait(candidates, timeout=0.05, return_when=FIRST_COMPLETED)
                     continue
-                for future in ready:
+                for future in sorted(ready, key=lambda f: finished.get(f, 0.0))[:1]:
                     pending.remove(future)
                     ordered.remove(future)
                     deliver(futures[future], future.result())
