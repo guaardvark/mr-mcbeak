@@ -127,7 +127,11 @@ class AudioRecorder:
         voiced = self.speech_gate(chunk, rms, self._is_speaking)
         self._peak_rms = max(self._peak_rms, float(rms))
         self.recent_levels.append(float(rms))
-        self._peak_voice = max(self._peak_voice, float(getattr(self.speech_gate, "last", 0.0)))
+        # Only some gates keep a score for their last frame
+        try:
+            self._peak_voice = max(self._peak_voice, float(getattr(self.speech_gate, "last", 0.0)))
+        except (TypeError, ValueError):
+            pass
 
         tts_playing = bool(self.tts_engine and self.tts_engine.is_playing)
         if tts_playing and self._is_speaking and not self._barge_active:
