@@ -31,3 +31,33 @@ class TurnContext:
         if not self._audible:
             self._audible = True
             self.timing("first_audio")
+
+
+class _EitherEvent:
+    """Set when the turn was cancelled, or when set() was called on this one."""
+
+    def __init__(self, turn_cancelled: threading.Event):
+        self._turn, self._own = turn_cancelled, threading.Event()
+
+    def is_set(self) -> bool:
+        return self._own.is_set() or self._turn.is_set()
+
+    def set(self):
+        self._own.set()
+
+
+class PartContext:
+    """One member's share of a turn that several members work on. It is
+    cancelled with the turn, and can be cancelled alone (the user will not
+    wait for that member) while the others carry on."""
+
+    def __init__(self, turn: TurnContext):
+        self.id = turn.id
+        self._turn = turn
+        self.cancelled = _EitherEvent(turn.cancelled)
+
+    def cancel(self):
+        self.cancelled.set()
+
+    def timing(self, stage):
+        self._turn.timing(stage)

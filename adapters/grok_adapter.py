@@ -24,7 +24,10 @@ class GrokAdapter(BaseAdapter):
         cmd = [
             self.cli_binary,
             "--no-subagents",
-            "--max-turns", "6",
+            # 6 keeps a spoken answer short. On a job's part Grok reads the others'
+            # files and writes its own: with 6 it stopped at "max turns reached"
+            # after reading (2026-11-28). 30 is chosen, not measured.
+            "--max-turns", "30" if self.on_job else "6",
             "--output-format", "json",
         ]
         if self.model:

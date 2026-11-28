@@ -208,6 +208,13 @@ class SpokenRequestTests(unittest.TestCase):
         self.assertIsNone(mcbeak.team_request("ask Claude to review the code"))
         self.assertIsNone(mcbeak.team_request("add a test to the team module"))
 
+    def test_skip_requests_during_a_job(self):
+        self.assertEqual(mcbeak.job_skip_request("Skip Grok."), "grok")
+        self.assertEqual(mcbeak.job_skip_request("please go on without Cursor Agent"), "cursor agent")
+        self.assertEqual(mcbeak.job_skip_request("Skip it.", "grok"), "grok")
+        self.assertIsNone(mcbeak.job_skip_request("Skip it."))
+        self.assertIsNone(mcbeak.job_skip_request("make the last line about the sea"))
+
     def test_control_phrases(self):
         command = Conversation.control_command
         self.assertEqual(command("Stop."), "stop")

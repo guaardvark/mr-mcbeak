@@ -20,6 +20,7 @@ mcbeak --cli grok "what is a decorator"        # one text turn, no microphone
 mcbeak --cli team "which database should we use"   # ask everyone
 mcbeak team           # who is on the team
 mcbeak team add Grok  # add a member; see "The team"
+mcbeak project "plan a 20-second video about a lighthouse"   # the team works on one job; see "Working together"
 mcbeak transcript     # the last session as a who-said-what script; see "Transcripts"
 ```
 
@@ -98,6 +99,72 @@ A member that cannot answer (program missing, not signed in, model not
 pulled, no reply in time) says so once and then sits out `Hey team` questions.
 Speaking to it by name tries it again, and one good answer puts it back.
 
+## Working together
+
+`Hey team` gets one answer from each member. Ask the team to work together and
+it does one job with one result:
+
+```
+Hey team, work together to plan a 20-second video about a fox that keeps a lighthouse.
+Hey team, team up on the release notes, with Grok leading.
+```
+
+"Work together", "team up", "collaborate", "as a team" or "project:" starts a
+job, said to the team or to a group. A question ("how do bees work together?")
+does not.
+
+1. One member leads: the one you name ("with Grok leading", "Codex, you
+   coordinate"), else `council.together.lead`, else the default assistant.
+   You hear who leads at once; the plan follows when the lead has written it.
+2. The lead is told who is on the team and what each member can do here: its
+   kind, whether it may change files or is read-only, its folder, its role. It
+   hands out the parts in numbered steps and says the plan out loud.
+3. Members in one step work at the same time. A later step is given the full
+   text of everything handed in before it, so whoever writes the narration
+   writes it to the shot list the team actually has.
+4. A member that hands in says a sentence or two in its own voice. The work
+   itself goes on the board.
+5. The lead checks the work against the job, may send parts back for one more
+   pass (`council.together.rounds`), then says what the team made and hands
+   over the result. When a member cannot do its part you are told and the job
+   goes on without it; if the lead cannot answer, the next member leads.
+
+While the team is on a job:
+
+- talk in the room without a name is not passed on. In an ordinary turn it
+  would go to whoever you spoke to last, and a job can run for minutes;
+- `Hey team, make the ending happier` is added to the job. Members who have
+  not started their part and the lead see it;
+- `Hey team, skip Grok` (or `Hey Grok, skip it`) stops waiting for a member
+  that is taking too long. Its part is left out, the lead is told, and the
+  job goes on;
+- talking over a spoken line quietens it and the job carries on. `Hey team,
+  stop`, or `stop` on its own, ends the job;
+- between the members' lines a soft pulse plays every eight seconds, so a
+  part that takes minutes does not sound like a dead microphone
+  (`system.thinking_cue: false` turns it off with the other pulses).
+
+Each job has a folder under `~/.local/state/mcbeak/projects/`
+(`council.together.folder` puts them somewhere else). `board.md` in it holds
+the job, the plan, every hand-in in full and what you added; `result.md` is
+the result. Every member is told where the folder is, so one that may write
+files has a place to hand them over. The folder holds what was said, like the
+log, and is written on this machine only; what is in it is what the members
+were sent and what they sent back.
+
+A member can do in a job what it can do in any other turn, no more: a
+read-only member reads and writes text, and one with `permissions: full` works
+with the tools its own program has. A Guaardvark or Ollama member takes part
+in text; neither has tools or files here. One part may take up to
+`council.together.turn_seconds` (900).
+
+In a terminal, without the microphone:
+
+```
+mcbeak project "plan a 20-second video about a fox that keeps a lighthouse"
+mcbeak project "tighten the README" --lead Grok --group reviewers --rounds 1
+```
+
 ## Talking to it
 
 - `Hey Claude ...`, `Hey Codex ...`, `Hey Grok ...`, `Hey Antigravity ...`,
@@ -113,7 +180,7 @@ Speaking to it by name tries it again, and one good answer puts it back.
   member knows the conversation so far but not what the others say to this
   question. With `parallel: false` they answer in turn, each hearing the ones
   before it, so a later member adds to an answer or disagrees with it instead
-  of repeating it.
+  of repeating it. To have the team produce one thing, see "Working together".
 - For 30 seconds after a reply you can keep talking without a wake word.
 - What counts as speech in the live microphone is decided by Silero VAD
   (`audio.vad: silero`, the model faster-whisper ships, about 0.04 ms per

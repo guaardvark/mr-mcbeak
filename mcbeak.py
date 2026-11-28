@@ -32,7 +32,7 @@ from core.tts_engine import TTSEngine
 from core.audio_recorder import AudioRecorder
 from core.state_manager import StateManager
 from core.conversation import Conversation
-from core.turn_context import TurnContext
+from core.turn_context import PartContext, TurnContext
 from core.thinking_cue import start_thinking_cue
 from core import approval
 from core import local_settings
@@ -41,6 +41,7 @@ from core.sessions import SessionStore
 from core.live_feed import LiveFeed
 from core.speech_stream import SentenceFeed
 from core.council import build_prompt, run_council
+from core import project as teamwork
 from core.single_instance import InstanceLock, describe, other_copies, stop_copies
 from core.status_server import StatusServer, port_from
 from core.diagnostics import validate_config
@@ -244,11 +245,38 @@ class Roster:
         return target == "team" or target in self.groups
 
 
+# The spoken controls that end a job the team is working on; anything else said
+# to the team meanwhile is added to the job
+JOB_CONTROLS = ("stop", "go to sleep", "new conversation")
+# Seconds between the soft pulses while the team works on a job (an ordinary
+# turn pulses every system.thinking_cue_every, 3). Chosen, not measured.
+JOB_CUE_SECONDS = 8.0
+
 _TEAM_WHO = re.compile(r"^(who is|who's|whos) (on|in) the team$|^who(?: is|'s|s)? here$|^who can i talk to$")
 _TEAM_LEAVE = re.compile(r"^(?:remove|drop|take) (.+?) (?:from|off) the team$"
                          r"|^(?:ask|asks|asked|tell) (.+?) to leave(?: the team)?$")
 _TEAM_JOIN = re.compile(r"^(?:add|invite|bring|ask|asks|asked|get|have) (.+?)"
                         r"(?: to join(?: the team| us| in)?| join(?: the team| us| in)?| to the team| onto the team| in)$")
+
+
+_JOB_SKIP = re.compile(r"^(?:skip|drop|leave out|go on without|move on without|carry on without|continue without"
+                       r"|don't wait for|do not wait for|stop waiting for) (.+)$")
+_JOB_SKIP_SELF = ("skip", "skip it", "skip that", "skip your part", "leave it", "leave your part")
+
+
+def job_skip_request(prompt: str, member=None):
+    """Whose part of a job to stop waiting for: the name said ("skip Grok"),
+    or `member` itself when it was told to skip its part ("Grok, skip it").
+    None when the words ask for neither."""
+    said = " ".join(re.sub(r"[^a-z0-9' ]", " ", (prompt or "").lower()).split())
+    said = re.sub(r"^(please|can you|could you|just|okay|ok) ", "", said)
+    said = re.sub(r" please$", "", said)
+    if member and said in _JOB_SKIP_SELF:
+        return member
+    found = _JOB_SKIP.match(said) if len(said.split()) <= 8 else None
+    if not found or found.group(1) in ("it", "that", "this", "them"):
+        return None
+    return found.group(1)
 
 
 def team_request(prompt: str):
@@ -268,6 +296,127 @@ def team_request(prompt: str):
     if m:
         return ("join", m.group(1))
     return None
+
+
+def job_settings(config: dict) -> dict:
+    """The `council.together` block with its defaults filled in."""
+    cfg = (config.get("council") or {}).get("together") or {}
+    return {
+        "enabled": bool(cfg.get("enabled", True)),
+        "lead": str(cfg.get("lead") or "").strip().lower(),
+        "rounds": max(1, int(cfg.get("rounds", 2))),
+        "turn_seconds": max(30, int(cfg.get("turn_seconds", 900))),
+        "folder": cfg.get("folder") or None,
+    }
+
+
+def job_names(members_cfg: dict, keys) -> dict:
+    """What each member is called out loud -> its key, to hear "with Grok leading"."""
+    names = {}
+    for key in keys:
+        cfg = members_cfg.get(key) or {}
+        for said in [cfg.get("name", key), key] + [bare_name(w) for w in cfg.get("wake_words") or []]:
+            names.setdefault(str(said).lower(), key)
+    return names
+
+
+def job_members(keys, dispatcher, members_cfg: dict) -> list:
+    """The members as a job's lead is told about them."""
+    out = []
+    for key in keys:
+        adapter, cfg = dispatcher.adapters[key], members_cfg.get(key) or {}
+        about = str(cfg.get("description") or adapter.target_id)
+        if adapter.model:
+            about += f", model {adapter.model}"
+        files = not adapter.readonly and adapter.target_id not in ("guaardvark", "ollama")
+        out.append(teamwork.Member(key=key, name=adapter.name, about=about, role=adapter.role, can_write=files,
+                                   abilities=adapter.abilities, folder=adapter.workspace or ""))
+    return out
+
+
+def job_lead(named, answering, settings: dict, default_assistant: str) -> str:
+    """Who leads: the member the user named, else the configured lead, else
+    the default assistant, else the first member who can answer."""
+    for key in (named, settings["lead"], default_assistant):
+        if key and key in answering:
+            return key
+    return answering[0]
+
+
+def run_job_text(config: dict, job: str, lead_name: str = "", rounds: Optional[int] = None,
+                 group: str = "") -> int:
+    """`mcbeak project "..."`: the team works on a job together, in text."""
+    assistants_cfg = config.get("assistants") or {}
+    dispatcher = AdapterDispatcher(assistants_cfg)
+    council_cfg = config.get("council") or {}
+    keys = [m for m in (council_cfg.get("members") or list(assistants_cfg)) if m in dispatcher.adapters]
+    if group:
+        found = (config.get("groups") or {}).get(f"group:{team.slug(group)}")
+        if not found:
+            print(f"There is no group called {group}.")
+            return 1
+        keys = [m for m in found["members"] if m in dispatcher.adapters]
+    out = {m: dispatcher.adapters[m].unavailable() for m in keys}
+    for key, reason in out.items():
+        if reason:
+            show_note(f"{dispatcher.adapters[key].name} sits this out: {reason}")
+    keys = [m for m in keys if not out[m]]
+    if not keys:
+        print("Nobody on the team can answer right now. `mcbeak team` shows why.")
+        return 1
+    settings = job_settings(config)
+    named = ""
+    if lead_name:
+        named = teamwork.find_member(lead_name, {m.key: m for m in job_members(keys, dispatcher, assistants_cfg)})
+        if not named:
+            print(f"There is no team member called {lead_name}. On the team: "
+                  f"{', '.join(dispatcher.adapters[k].name for k in keys)}.")
+            return 1
+    lead = job_lead(named, keys, settings, str((config.get("system") or {}).get("default_assistant", "")))
+    folder = teamwork.new_folder(job, settings["folder"])
+    names = {k: dispatcher.adapters[k].name for k in keys}
+
+    def ask(member, prompt):
+        reply, _voice, _speaker = dispatcher.dispatch(member, prompt, timeout=settings["turn_seconds"], job=True)
+        return reply, dispatcher.adapters[member].last_error
+
+    def on_event(kind, **f):
+        if kind == "started":
+            show_note(f"{names[f['lead']]} leads. Board: {shown_path(folder)}")
+        elif kind == "plan":
+            for part in f["plan"]:
+                role = f" ({part['role']})" if part["role"] else ""
+                show_note(f"step {part['step']}: {names[part['member']]}{role}: {home_as_tilde(part['task'])}")
+        elif kind == "working":
+            show_note(f"{names[f['member']]} is working ({f['role'] or 'a part'})")
+        elif kind == "failed":
+            show_note(f"{names[f['member']]} could not do its part: {f['reason']}")
+
+    job_run = teamwork.Project(
+        job, job_members(keys, dispatcher, assistants_cfg), lead, ask,
+        lambda member, text: show_reply(names.get(member, app_name(config)), text),
+        folder=folder, max_rounds=rounds or settings["rounds"], on_event=on_event)
+    try:
+        board = job_run.run()
+    finally:
+        for adapter in dispatcher.members():
+            adapter.close()
+    if not board.finished:
+        return 1
+    print(f"\n{home_as_tilde(board.result)}\n")
+    show_note(f"Result: {shown_path(folder / 'result.md')}   Everything: {shown_path(folder / 'board.md')}")
+    return 0
+
+
+def shown_path(path) -> str:
+    """A path with the home folder as ~, for a screen someone else may see."""
+    text, home = str(path), str(Path.home())
+    return "~" + text[len(home):] if text == home or text.startswith(home + os.sep) else text
+
+
+def home_as_tilde(text: str) -> str:
+    """Text with every path under the home folder written from ~."""
+    return re.sub(re.escape(str(Path.home())) + r"(?=/|\b)", "~", text or "")
 
 
 def spoken_list(items) -> str:
@@ -317,6 +466,8 @@ def print_banner(config: dict, roster: Roster, default_assistant: str):
     print('  Say "stop", "go to sleep", "new conversation" or "repeat that".')
     asker = coordinator or "Hey team"
     print(f'  Team: "{asker}, who is on the team?", "{asker}, ask Grok to join", or `mcbeak team` in a terminal.')
+    if job_settings(config)["enabled"]:
+        print('  Jobs: "Hey team, work together to ..." (add "with Grok leading" to pick who leads).')
     print(f"  Ctrl+C or Ctrl+Z quits. Log: {log_path()}\n")
 
 
@@ -454,6 +605,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
     # A question about the team itself waiting for a spoken yes: (asked at, action, name, kind)
     team_ask = {}
     shared_turns = int(system_cfg.get("shared_transcript_turns", 6))
+    together = job_settings(config)
     # Member -> seconds its last team answer took, to order a team that answers in turn
     pace = {}
     continuation_s = float(audio_cfg.get("continuation_seconds", 4.0))
@@ -573,6 +725,102 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         say(f"Add {name} to the team? {where}Say yes or no.", target)
         return True
 
+    def run_job(context, target, job, named_lead, stop_cue):
+        """The team (or a group) works on one job together: core/project.py."""
+        cue_wanted = system_cfg.get("sound_cues", True) and system_cfg.get("thinking_cue", True)
+        answering = roster.answering(target)
+        if not answering:
+            say("Nobody on the team can answer right now. Say who is on the team to hear why.")
+            return
+        lead = job_lead(named_lead, answering, together, state_mgr.default_assistant)
+        folder = teamwork.new_folder(job, together["folder"])
+        logger.info(f"Team job started: lead {lead}, members {answering}, board {folder}")
+
+        # Member -> the part it is working on, so one member can be skipped
+        # while the others carry on
+        parts = {}
+
+        def ask(member, prompt):
+            live_feed.thinking(context.id, member)
+            parts[member] = part = PartContext(context)
+            try:
+                reply, _voice, _speaker = dispatcher.dispatch(member, prompt, context=part,
+                                                              timeout=together["turn_seconds"], job=True)
+            finally:
+                parts.pop(member, None)
+            live_feed.idle(context.id, member)
+            return reply, dispatcher.adapters[member].last_error
+
+        def skip_part(member):
+            part = parts.get(member)
+            if part is not None:
+                part.cancel()
+
+        def speak(member, text):
+            adapter = dispatcher.adapters.get(member)
+            if adapter is not None:
+                speak_reply(member, text, adapter.voice_file, adapter.voice_speaker, announce=True, context=context)
+                return
+            adapter = dispatcher.adapters.get(state_mgr.default_assistant) or dispatcher.members()[0]
+            show_reply(app_name(config), text)
+            live_feed.emit("reply", member="", name=app_name(config), text=text, turn=context.id, seconds=None)
+            logger.info(f"Speaking ({app_name(config)}): {text!r}")
+            conversation.speak(text, adapter.voice_file, adapter.voice_speaker, context)
+
+        # After the plan the pulse slows down but does not stop: one part can
+        # take minutes, and silence that long sounds like a dead microphone
+        slow_cue = [lambda: None]
+
+        def on_event(kind, **f):
+            if kind == "plan" and not f.get("again"):
+                stop_cue()
+                if cue_wanted:
+                    slow_cue[0] = start_thinking_cue(tts, context, JOB_CUE_SECONDS)
+            elif kind == "finished":
+                stop_cue()
+                slow_cue[0]()
+            member = f.get("member") or f.get("lead") or ""
+            shown = dict(f, name=display_names.get(member, member), folder=shown_path(folder),
+                         lead=running.board.lead, lead_name=display_names.get(running.board.lead, ""))
+            if "plan" in shown:
+                shown["plan"] = [dict(p, name=display_names.get(p["member"], p["member"]), task=home_as_tilde(p["task"]))
+                                 for p in shown["plan"]]
+            # What the page shows: paths with the home folder as ~, and a very
+            # long piece cut (the board always has all of it)
+            for text in ("task", "work", "result", "spoken", "text"):
+                if isinstance(shown.get(text), str):
+                    shown[text] = home_as_tilde(shown[text])
+                    if len(shown[text]) > 8000:
+                        shown[text] = shown[text][:8000].rstrip() + "\n[cut here; the board has the rest]"
+            live_feed.emit("job", stage=kind, turn=context.id, **shown)
+            if kind == "plan":
+                for part in shown["plan"]:
+                    role = f" ({part['role']})" if part["role"] else ""
+                    show_note(f"step {part['step']}: {part['name']}{role}: {part['task']}")
+            elif kind == "handed_in":
+                conversation.record_turn(f["member"], job, f["spoken"], context)
+            elif kind == "failed":
+                show_note(f"{shown['name']} could not do its part: {f['reason']}")
+            elif kind == "note":
+                show_note(f"added to the job: {f['text']}")
+            elif kind == "finished":
+                conversation.record_turn(f["lead"], job, f["spoken"], context)
+                show_note(f"Result: {shown_path(folder / 'result.md')}")
+
+        # A member that fails its part is not made to sit out team questions:
+        # running out of steps on a long part says nothing about a spoken answer
+        running = teamwork.Project(job, job_members(answering, dispatcher, roster.members), lead, ask, speak,
+                                   folder=folder, context=context, max_rounds=together["rounds"],
+                                   on_event=on_event, on_skip=skip_part,
+                                   on_failed=lambda member, reason: logger.warning(f"{member} failed on the job: {reason}"))
+        conversation.job = running
+        try:
+            board = running.run()
+        finally:
+            conversation.job = None
+            slow_cue[0]()
+        logger.info(f"Team job {'finished' if board.finished else 'stopped before it finished'}: {folder}")
+
     keep_unaddressed = bool(system_cfg.get("log_unaddressed_speech", False))
     # A name on its own gets a reply; False goes back to a chime and a silent wait
     reply_to_name = bool(system_cfg.get("reply_to_name", True))
@@ -626,6 +874,12 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             active_target = state_mgr.active_assistant if state_mgr.is_in_active_window() else None
             match = roster.matcher.match(text, active_target=active_target)
             text, match = second_opinion(text, match, audio_data, name_stt, roster.matcher, active_target)
+            job = conversation.working_job()
+            if job is not None and match.detected and match.matched_phrase == "[active_followup]" \
+                    and Conversation.control_command(match.remainder) not in JOB_CONTROLS:
+                # A job keeps the team busy for minutes; talk in the room during
+                # it is for the team only when it is called by name
+                match.detected = False
 
             if not match.detected:
                 # Speech meant for no one (a phone call, people in the room) is
@@ -648,6 +902,29 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             if prompt and (is_whisper_hallucination(prompt) or len(prompt) < 3):
                 logger.info(f"Ignoring clipped remainder: {prompt!r}")
                 prompt = ""
+
+            if job is not None and Conversation.control_command(prompt) not in JOB_CONTROLS:
+                # Said to the team while it works on a job: it goes on the board,
+                # where members who have not started yet and the lead will see it
+                skipping = job_skip_request(prompt, None if roster.is_group(target) else target)
+                if skipping is not None:
+                    # "Hey team, skip Grok": stop waiting for a member's part
+                    found = roster.matcher.match(skipping) if isinstance(skipping, str) and skipping != target else None
+                    who = target if skipping == target else (found.target if found and found.detected else None)
+                    show_you(shown_name, prompt)
+                    if who in roster.members and job.skip(who):
+                        logger.info(f"Skipped by voice: {who}'s part of the job")
+                    else:
+                        busy = spoken_list(display_names.get(m, m) for m in job.working())
+                        show_note(f"Nobody by that name is working on a part right now. Working: {busy}.")
+                elif prompt:
+                    if system_cfg.get("sound_cues", True) and not tts.is_playing:
+                        tts.play_sound_cue("chime")
+                    show_you(shown_name, prompt, "added to the job")
+                    job.add_note(prompt, to="" if roster.is_group(target) else shown_name)
+                else:
+                    show_note(f"The team is working on a job ({job.stage}). Say \"{shown_name}, stop\" to end it.")
+                return
 
             if prompt and not use_tmux and team_by_voice(prompt, target):
                 return
@@ -746,7 +1023,12 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 stop_cue = (start_thinking_cue(tts, context, float(system_cfg.get("thinking_cue_every", 3.0)))
                             if cue_on else (lambda: None))
                 try:
-                    if roster.is_group(target):
+                    asked = None
+                    if roster.is_group(target) and together["enabled"] and not use_tmux:
+                        asked = teamwork.request(prompt, job_names(roster.members, roster.answering(target)))
+                    if asked:
+                        run_job(context, target, asked[0], asked[1], stop_cue)
+                    elif roster.is_group(target):
                         def transcript_for(member):
                             return state_mgr.recent_transcript(shared_turns, exclude_assistant=member, names=display_names)
 
@@ -910,7 +1192,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         max_queue_age_seconds=float(audio_cfg.get("max_queue_age_seconds", 8.0)),
         preroll_ms=int(audio_cfg.get("preroll_ms", 500)),
         on_utterance_ready=on_utterance,
-        on_barge_in=conversation.cancel,
+        on_barge_in=conversation.barge_in,
         tts_engine=tts,
         barge_in_enabled=audio_cfg.get("barge_in_enabled", True),
         turn_detector=turn_detector,
@@ -1270,7 +1552,8 @@ def main():
     faulthandler.enable()
     parser = argparse.ArgumentParser(description="Voice cockpit for AI coding assistants",
                                      epilog="`mcbeak team` shows the team; `mcbeak team add NAME [KIND]` and "
-                                            "`mcbeak team remove NAME` change it. `mcbeak transcript` writes out "
+                                            "`mcbeak team remove NAME` change it. `mcbeak project \"...\"` gives "
+                                            "the team a job to work on together. `mcbeak transcript` writes out "
                                             "a session as a who-said-what script.")
     parser.add_argument("--doctor", action="store_true", help="Check configuration and local dependencies without submitting prompts")
     parser.add_argument("--listen", action="store_true", help="Listen continuously (also what plain `mcbeak` does)")
@@ -1288,6 +1571,24 @@ def main():
 
     if len(sys.argv) > 1 and sys.argv[1] == "team":
         sys.exit(team_command(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "project":
+        job_parser = argparse.ArgumentParser(
+            prog="mcbeak project",
+            description="Give the team a job to work on together, in text: one member leads, hands out the "
+                        "parts, and delivers one result. By voice: \"Hey team, work together to ...\"")
+        job_parser.add_argument("job", help="What the team should make or work out")
+        job_parser.add_argument("--lead", default="", metavar="NAME", help="Who leads (default: the default assistant)")
+        job_parser.add_argument("--group", default="", metavar="GROUP", help="Only the members of this group")
+        job_parser.add_argument("--rounds", type=int, metavar="N",
+                                help="Rounds of work, counting the first (default: council.together.rounds)")
+        job_parser.add_argument("--config", default="config.yaml", help="Path to config.yaml")
+        job_args = job_parser.parse_args(sys.argv[2:])
+        try:
+            job_config = team.apply(load_config(job_args.config))
+        except team.TeamError as err:
+            sys.exit(str(err))
+        console_detail(False)
+        sys.exit(run_job_text(job_config, job_args.job, job_args.lead, job_args.rounds, job_args.group))
     if len(sys.argv) > 1 and sys.argv[1] == "transcript":
         from core import transcript
         sys.exit(transcript.main(sys.argv[2:], log_path()))
@@ -1313,7 +1614,12 @@ def main():
         dispatcher = AdapterDispatcher(assistants_cfg)
         names = {k: a.get("name", k.title()) for k, a in assistants_cfg.items()}
         group_key = f"group:{team.slug(target)}"
-        if target.lower() == "team" or group_key in (config.get("groups") or {}):
+        is_group = target.lower() == "team" or group_key in (config.get("groups") or {})
+        asked = teamwork.request(prompt, job_names(assistants_cfg, list(assistants_cfg))) \
+            if is_group and job_settings(config)["enabled"] else None
+        if asked:
+            sys.exit(run_job_text(config, asked[0], asked[1] or "", group="" if target.lower() == "team" else target))
+        if is_group:
             council_cfg = config.get("council", {}) or {}
             members = [m for m in (council_cfg.get("members") or list(assistants_cfg)) if m in dispatcher.adapters]
             if target.lower() != "team":

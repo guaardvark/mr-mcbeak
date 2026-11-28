@@ -121,10 +121,13 @@ class AdapterDispatcher:
         return adapter.execute(prompt, cwd=cwd, context=context)
 
     def dispatch(self, target_id: str, prompt: str, cwd: Optional[str] = None, context=None,
-                 on_text=None) -> Tuple[str, str, int]:
+                 on_text=None, timeout: Optional[int] = None, job: bool = False) -> Tuple[str, str, int]:
         """
         Execute prompt against target adapter.
         Returns: (response_text, voice_file, speaker_id)
+        `timeout` gives this one turn longer (or less) than the member's own
+        limit, for work that takes more than a spoken answer does. `job` marks
+        the turn as a part of a job the team is working on.
         """
         target = target_id.lower().strip()
         adapter = self.adapters.get(target)
@@ -140,14 +143,21 @@ class AdapterDispatcher:
                 return "", adapter.voice_file, adapter.voice_speaker
             restored = adapter in self._restored
             self._restored.discard(adapter)
-            response = self._run(adapter, prompt, cwd, context, on_text)
-            if restored and adapter.last_error and not account_problem(adapter.last_error) \
-                    and not (context and context.cancelled.is_set()):
-                # The conversation remembered from the last run could not be
-                # picked up (deleted, or from another folder): start a new one
-                logger.info(f"[{adapter.name}] Saved conversation not resumed ({adapter.last_error[:80]}); starting fresh")
-                adapter.reset_session()
+            usual = adapter.timeout
+            if timeout:
+                adapter.timeout = int(timeout)
+            adapter.on_job = bool(job)
+            try:
                 response = self._run(adapter, prompt, cwd, context, on_text)
+                if restored and adapter.last_error and not account_problem(adapter.last_error) \
+                        and not (context and context.cancelled.is_set()):
+                    # The conversation remembered from the last run could not be
+                    # picked up (deleted, or from another folder): start a new one
+                    logger.info(f"[{adapter.name}] Saved conversation not resumed ({adapter.last_error[:80]}); starting fresh")
+                    adapter.reset_session()
+                    response = self._run(adapter, prompt, cwd, context, on_text)
+            finally:
+                adapter.timeout, adapter.on_job = usual, False
             if self.sessions and not adapter.last_error:
                 self.sessions.save(adapter.member_key, adapter)
         if context:

@@ -54,6 +54,12 @@ class GuaardvarkAdapter(BaseAdapter):
     def unavailable(self):
         return None  # the API or the CLI may come up later; a failed turn says so
 
+    @property
+    def abilities(self) -> str:
+        # The chat endpoint used here runs no tools (it logs "tools disabled on this endpoint")
+        return ("the model running on this machine, answering in text: it has no tools and no file access "
+                "in this session, so it cannot open or write files or make media")
+
     def execute(self, prompt: str, cwd: Optional[str] = None, context=None) -> str:
         if not prompt or not prompt.strip():
             return "Guaardvark online. Standing by for instructions."

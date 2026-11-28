@@ -13,6 +13,7 @@ Lines it reads:
     🎯 Matched Target: [CLAUDE] ...                      who it was said to
     claude listening (30s follow-up window, ...)         a name on its own
     Dispatching prompt to [Grok]: 'You are Grok, one voice in a spoken group...'
+    Dispatching prompt to [Grok]: 'You are Grok, working with ...'   a job for the team
     Speaking (claude): '...'                             a reply, in full
     Speaking (claude) as the reply arrives               a reply spoken as written
     Spoke (claude) as the reply arrived: '...'           its text, once complete
@@ -34,7 +35,7 @@ _HEARD = re.compile(r'Heard \([\d.]+s\): "(.*)"$')
 _MATCHED = re.compile(r"Matched Target: \[(.+?)\]")
 _LISTENING = re.compile(r"^(\S+) listening \(")
 _TONE = re.compile(r"^Tone: (\w+) ([\d.]+)")
-_GROUP_DISPATCH = re.compile(r"^Dispatching prompt to \[.+?\]: 'You are .+, one voice in a spoken group")
+_GROUP_DISPATCH = re.compile(r"^Dispatching prompt to \[.+?\]: 'You are .+, (?:one voice in a spoken group|working with )")
 _SPEAKING = re.compile(r"^Speaking \((.+?)\): (.*)$")
 _STREAM_START = re.compile(r"^Speaking \((.+?)\) as the reply arrives$")
 _STREAM_DONE = re.compile(r"^Spoke \((.+?)\) as the reply arrived(, interrupted)?: (.*)$")

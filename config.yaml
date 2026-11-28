@@ -262,3 +262,14 @@ council:
                                   # same question. false: they answer in turn, fastest first, each hearing the
                                   # ones before it and working while the one before is being spoken
   reply_order: completion         # completion (fastest first) or member (configured order)
+  # "Hey team, work together to ...": one member leads, hands out the parts,
+  # everyone sees the work handed in so far, and the lead delivers one result.
+  together:
+    enabled: true
+    # lead: "claude"              # Who leads when you name nobody ("with Grok leading"). Left out: default_assistant
+    rounds: 2                     # Rounds of work: the first, and one more if the lead sends parts back
+    turn_seconds: 900             # How long one member may work on its part (a spoken answer gets
+                                  # timeout_seconds, 120). On 2026-11-28 the longest part in three text jobs
+                                  # by six members was 129 s, the lead writing its plan. 900 is chosen, not
+                                  # measured: room for a member that starts a render and waits for it
+    # folder: "~/team-jobs"       # Where each job's board is kept. Left out: ~/.local/state/mcbeak/projects

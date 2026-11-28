@@ -51,6 +51,9 @@ class BaseAdapter(ABC):
         self.readonly = str(config.get("permissions", "readonly")).lower() != "full"
         self.timeout = int(config.get("timeout_seconds", 120))
         self.session_id: Optional[str] = None
+        # True while the turn in hand is a part of a job the team is working on
+        # (core/project.py), which may take many more steps than a spoken answer
+        self.on_job = False
 
     @abstractmethod
     def execute(self, prompt: str, cwd: Optional[str] = None, context=None) -> str:
@@ -63,6 +66,13 @@ class BaseAdapter(ABC):
     def capabilities(self):
         return {"readonly": self.target_id != "guaardvark", "cancel_cli": True,
                 "cancel_http": "discard_response"}
+
+    @property
+    def abilities(self) -> str:
+        """What this member can do here, as the lead of a job is told."""
+        if self.readonly:
+            return "read-only here: it can read and think, but cannot change files or run commands"
+        return "can change files and run commands"
 
     def reset_session(self):
         """Forget the CLI conversation; the next turn starts fresh."""

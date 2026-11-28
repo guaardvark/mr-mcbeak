@@ -42,6 +42,10 @@ class OllamaAdapter(BaseAdapter):
         # No tools, so there is nothing for read-only to restrict
         self.readonly = True
 
+    @property
+    def abilities(self) -> str:
+        return "a model on this machine, answering in text: it has no tools and no file access"
+
     def reset_session(self):
         self.messages = []
 

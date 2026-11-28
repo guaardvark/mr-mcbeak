@@ -21,6 +21,8 @@ class Conversation:
         self.pending = None
         # The last question sent: (target, prompt, context, time of its last word)
         self.last_sent = None
+        # The core.project.Project the team is working on, while it runs
+        self.job = None
         self.lock = threading.RLock()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="turn")
 
@@ -38,6 +40,24 @@ class Conversation:
             self.state.finish_turn()
             if self.feed and self.feed.interrupt() and not replaced:
                 self.feed.emit("interrupted")
+
+    def barge_in(self):
+        """The user started talking over a reply. An ordinary turn stops. A job
+        the team is working on goes quiet and carries on: minutes of work are
+        not thrown away because someone spoke, and "stop" still ends it."""
+        job = self.working_job()
+        if job is None:
+            self.cancel()
+            return
+        job.hush()
+        self.tts.stop()
+
+    def working_job(self):
+        """The job the team is still working on. None once its result is in,
+        though the lead may still be saying it: from then on what the user
+        says is a new turn, not an addition to the job."""
+        job = self.job
+        return job if job is not None and not job.board.finished else None
 
     def submit(self, context, work, target=None, prompt=None, spoken_until=None):
         with self.lock:
