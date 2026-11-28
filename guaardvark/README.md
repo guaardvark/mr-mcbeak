@@ -9,7 +9,8 @@ This folder is a Guaardvark extension. Linked into a Guaardvark install it adds:
   conversation as it happens: the microphone's level, a card per member that
   shows who is thinking and who is speaking, the sentence being spoken, and
   what you asked and each reply, written out as it arrives for the assistants
-  that stream. Below it: who is on the team with each member's kind, voice
+  that stream. When the team works on a job together it also shows who leads,
+  each member's part and how far it is, the work handed in and the result. Below it: who is on the team with each member's kind, voice
   and permissions, adding and removing members, and the settings file.
 - `/api/mcbeak` in the Guaardvark server, which the page uses.
 

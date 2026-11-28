@@ -194,16 +194,101 @@ const headline = (doc, running) => {
   return { title: "Waiting for a name", detail: 'Say "Hey team", or "Hey" and a name.' };
 };
 
-const stateLabel = (member, now) => {
+/**
+ * The job the team is working on together, read from the feed's "job" events: who leads, each
+ * part with its member, role and state, and the result. Null when the last thing asked was not a job.
+ */
+const jobFrom = (events) => {
+  let job = null;
+  events.forEach((e) => {
+    if (e.type === "ask" && job && e.turn !== job.turn) job = null;
+    if (e.type === "interrupted" && job && !job.done) job = null;
+    if (e.type !== "job") return;
+    if (e.stage === "started") {
+      job = { turn: e.turn, lead: e.lead, leadName: e.lead_name, text: e.job, folder: e.folder, parts: [], notes: [], done: false };
+      return;
+    }
+    if (!job || job.turn !== e.turn) return;
+    job.lead = e.lead || job.lead;
+    job.leadName = e.lead_name || job.leadName;
+    const part = (state) => job.parts.find((p) => p.member === e.member && p.state === state && (!e.task || p.task === e.task));
+    if (e.stage === "plan") {
+      job.leadDoing = "";
+      (e.plan || []).forEach((p, i) => job.parts.push({ ...p, id: `${e.seq}-${i}`, again: Boolean(e.again), state: "waiting" }));
+    } else if (e.stage === "working") {
+      if (e.role === "lead" && !part("waiting")) job.leadDoing = e.task;
+      else if (part("waiting")) part("waiting").state = "working";
+    } else if (e.stage === "handed_in") {
+      if (part("working")) part("working").state = "done";
+    } else if (e.stage === "failed") {
+      const failed = part("working");
+      if (failed) Object.assign(failed, { state: e.reason === SKIPPED ? "skipped" : "failed", reason: e.reason });
+    } else if (e.stage === "note") {
+      job.notes.push(e.text);
+    } else if (e.stage === "finished") {
+      Object.assign(job, { done: true, leadDoing: "" });
+    }
+  });
+  return job;
+};
+
+// The reason the listener gives for a part the user would not wait for.
+const SKIPPED = "skipped by the user";
+const PART_STATES = { waiting: "Waiting", working: "Working", done: "Handed in", failed: "Could not", skipped: "Skipped" };
+
+/** The plan of a job: one row per part, in the order of the steps. */
+const JobPanel = ({ job, colourOf }) => {
+  const doing = job.done ? "Finished" : job.leadDoing ? `${job.leadName} is ${job.leadDoing === "planning" ? "planning" : job.leadDoing}` : "";
+  return (
+    <Box sx={(theme) => ({ mx: 2, mt: 2, p: 1.5, borderRadius: 2, border: `1px solid ${theme.palette.divider}` })}>
+      <Box sx={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: 1, mb: job.parts.length ? 1 : 0 }}>
+        <Typography variant="subtitle2">Working together</Typography>
+        <Typography variant="caption" sx={{ color: colourOf(job.lead) || "text.secondary", fontWeight: 700 }}>
+          {job.leadName} leads
+        </Typography>
+        {doing && <Typography variant="caption" sx={{ color: "text.secondary" }}>{doing}</Typography>}
+        {job.done && job.folder && (
+          <Typography variant="caption" sx={{ color: "text.secondary", overflowWrap: "anywhere" }}>Board: {job.folder}</Typography>
+        )}
+      </Box>
+      {job.parts.map((p) => {
+        const colour = colourOf(p.member);
+        return (
+          <Box key={p.id} sx={{ display: "flex", alignItems: "baseline", gap: 1, py: 0.25, opacity: p.state === "waiting" ? 0.6 : 1 }}>
+            <Typography variant="caption" sx={{ width: 16, color: "text.secondary", flexShrink: 0 }}>{p.step}</Typography>
+            <Typography variant="body2" sx={{ fontWeight: 700, color: colour, flexShrink: 0 }}>{p.name}</Typography>
+            <Typography variant="body2" sx={{ color: "text.secondary", flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+              {p.role ? `${p.role}: ` : ""}{p.task}
+            </Typography>
+            <Tooltip title={p.state === "failed" ? p.reason || "" : ""}>
+              <Chip
+                size="small" variant={p.state === "working" ? "filled" : "outlined"} label={p.again ? `${PART_STATES[p.state]} (again)` : PART_STATES[p.state]}
+                color={p.state === "done" ? "success" : p.state === "failed" ? "warning" : "default"}
+                sx={p.state === "working" ? { bgcolor: alpha(colour || "#888", 0.25) } : undefined}
+              />
+            </Tooltip>
+          </Box>
+        );
+      })}
+      {job.notes.map((note, i) => (
+        <Typography key={i} variant="caption" sx={{ display: "block", color: "text.secondary", pt: 0.5 }}>
+          You added: {note}
+        </Typography>
+      ))}
+    </Box>
+  );
+};
+
+const stateLabel = (member, now, onJob) => {
   if (member.sitting_out) return "Sitting out";
   const since = member.since && now ? Math.max(0, now - member.since) : null;
-  if (member.state === "thinking") return `Thinking ${seconds(since)}`.trim();
+  if (member.state === "thinking") return `${onJob ? "Working" : "Thinking"} ${seconds(since)}`.trim();
   if (member.state === "ready") return "Has an answer";
   if (member.state === "speaking") return "Speaking";
   return "";
 };
 
-const MemberCard = ({ member, colour, now, called }) => {
+const MemberCard = ({ member, colour, now, called, role }) => {
   const active = member.state !== "idle";
   const card = (
     <Box
@@ -237,7 +322,7 @@ const MemberCard = ({ member, colour, now, called }) => {
       </Box>
       <Typography variant="subtitle2" noWrap sx={{ maxWidth: "100%" }}>{member.name}</Typography>
       <Typography variant="caption" sx={{ color: active ? colour : "text.secondary", minHeight: 18 }}>
-        {stateLabel(member, now) || (called ? "Listening" : member.kind)}
+        {stateLabel(member, now, Boolean(role)) || role || (called ? "Listening" : member.kind)}
       </Typography>
     </Box>
   );
@@ -342,6 +427,31 @@ const Transcript = ({ events, doc, colourOf }) => {
         }
         if (e.type === "control") return <Note key={e.seq}>You said "{e.text}"</Note>;
         if (e.type === "interrupted") return <Note key={e.seq}>Interrupted</Note>;
+        if (e.type === "job") {
+          if (e.stage === "started") return <Note key={e.seq}>The team is working on this together. {e.lead_name} leads.</Note>;
+          if (e.stage === "handed_in") {
+            return (
+              <Bubble key={e.seq} name={e.name} colour={colourOf(e.member)} meta={`handed in${e.role ? ` as ${e.role}` : ""}`}>
+                {e.work}
+              </Bubble>
+            );
+          }
+          if (e.stage === "failed") {
+            return (
+              <Note key={e.seq}>
+                {e.reason === SKIPPED ? `You skipped ${e.name}'s part` : `${e.name} could not do its part: ${e.reason}`}
+              </Note>
+            );
+          }
+          if (e.stage === "note") return <Note key={e.seq}>Added to the job: {e.text}</Note>;
+          if (e.stage === "finished") {
+            return (
+              <Bubble key={e.seq} name="Result" colour={colourOf(e.lead)} meta={`from ${e.lead_name}`}>
+                {e.result}
+              </Bubble>
+            );
+          }
+        }
         return null;
       })}
       {writing.map((m) => {
@@ -377,6 +487,14 @@ const LiveStage = ({ running, busy, canSwitch, onSwitch, version, switchError })
   const speaker = live ? live.members.find((m) => m.state === "speaking" && m.saying) : null;
   const target = live && live.attention ? live.attention.target : null;
   const called = (key) => Boolean(target) && (target === key || target === "team");
+  const job = useMemo(() => (live ? jobFrom(events) : null), [events, live]);
+  // What a member is on the job: the lead, or the role of the part it has now (else its latest part).
+  const roleOf = (key) => {
+    if (!job) return "";
+    const parts = job.parts.filter((p) => p.member === key);
+    const part = parts.find((p) => p.state === "working") || parts[parts.length - 1];
+    return (part && part.role) || (key === job.lead ? "lead" : "");
+  };
 
   return (
     <Paper
@@ -404,9 +522,10 @@ const LiveStage = ({ running, busy, canSwitch, onSwitch, version, switchError })
         <>
           <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1.5, px: 2, pt: 1 }}>
             {live.members.map((m) => (
-              <MemberCard key={m.key} member={m} colour={colourOf(m.key)} now={live.now} called={called(m.key)} />
+              <MemberCard key={m.key} member={m} colour={colourOf(m.key)} now={live.now} called={called(m.key)} role={roleOf(m.key)} />
             ))}
           </Box>
+          {job && <JobPanel job={job} colourOf={colourOf} />}
           <Caption member={speaker} colour={speaker ? colourOf(speaker.key) : undefined} />
           <Box sx={{ borderTop: 1, borderColor: "divider" }}>
             <Transcript events={events} doc={live} colourOf={colourOf} />
