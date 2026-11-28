@@ -139,6 +139,27 @@ class CouncilTests(unittest.TestCase):
         results = run_council('hello', ['a', 'b'], {}, dispatch, lambda _: '', reply_order='member')
         self.assertEqual([r[0] for r in results], ['a', 'b'])
 
+    def test_in_turn_the_next_member_hears_the_last_and_works_while_it_is_spoken(self):
+        speaking, release = threading.Event(), threading.Event()
+        order, heard, prompts = [], [], {}
+        def dispatch(member, prompt):
+            order.append(('asked', member))
+            prompts[member] = prompt
+            if member == 'b':
+                self.assertTrue(speaking.wait(2))
+                release.set()
+            return f'{member} reply', 'voice', 0
+        def reply(member, *args):
+            if member == 'a':
+                speaking.set()
+                self.assertTrue(release.wait(2))
+            order.append(('spoke', member))
+        run_council('hello', ['a', 'b'], {}, dispatch, lambda _: ' | '.join(heard), parallel=False,
+                    on_reply=reply, on_answer=lambda member, result: heard.append(result[0]))
+        self.assertEqual(order, [('asked', 'a'), ('asked', 'b'), ('spoke', 'a'), ('spoke', 'b')])
+        self.assertNotIn('a reply', prompts['a'])
+        self.assertIn('a reply', prompts['b'])
+
     def test_cancel_stops_remaining_replies(self):
         context = TurnContext()
         heard = []

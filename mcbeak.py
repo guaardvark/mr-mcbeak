@@ -454,6 +454,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
     # A question about the team itself waiting for a spoken yes: (asked at, action, name, kind)
     team_ask = {}
     shared_turns = int(system_cfg.get("shared_transcript_turns", 6))
+    # Member -> seconds its last team answer took, to order a team that answers in turn
+    pace = {}
     continuation_s = float(audio_cfg.get("continuation_seconds", 4.0))
     # Actions an assistant was held back from, waiting for a spoken yes
     held = approval.HeldActions()
@@ -748,30 +750,42 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                         def transcript_for(member):
                             return state_mgr.recent_transcript(shared_turns, exclude_assistant=member, names=display_names)
 
-                        def on_reply(member, reply, voice_file, speaker_id):
-                            stop_cue()
-                            if context.cancelled.is_set():
-                                return
+                        # member -> "failed", or whether its reply was kept (False: the turn was cancelled)
+                        outcome = {}
+
+                        def on_answer(member, result):
                             failed = getattr(dispatcher.adapters.get(member), "last_error", None)
                             if failed:
                                 # Said once; after that it sits out team questions until
                                 # it answers when spoken to directly
                                 roster.benched[member] = failed
                                 logger.warning(f"{member} sits out team questions: {failed}")
+                                outcome[member] = "failed"
+                            else:
+                                outcome[member] = conversation.record_turn(member, prompt, result[0], context)
+
+                        def on_reply(member, reply, voice_file, speaker_id):
+                            stop_cue()
+                            if context.cancelled.is_set():
+                                return
+                            if member not in outcome:
+                                on_answer(member, (reply, voice_file, speaker_id))
+                            if outcome[member] == "failed":
                                 speak_reply(member, f"{display_names.get(member, member)} could not answer and will "
                                             "sit out team questions until you speak to it directly.",
                                             voice_file, speaker_id, context=context)
-                                return
-                            if not conversation.record_turn(member, prompt, reply, context):
-                                return
-                            speak_reply(member, reply, voice_file, speaker_id, announce=True, context=context)
+                            elif outcome[member]:
+                                speak_reply(member, reply, voice_file, speaker_id, announce=True, context=context)
 
                         def ask_member(member, full, context=context):
                             live_feed.thinking(context.id, member)
+                            asked_at = time.monotonic()
                             result = dispatcher.dispatch(
                                 member, full, context=context,
                                 on_text=lambda piece: live_feed.typing(context.id, member, piece or ""))
                             context.note_answer(member)
+                            if not context.cancelled.is_set():
+                                pace[member] = time.monotonic() - asked_at
                             live_feed.ready(context.id, member, result[0])
                             return result
 
@@ -779,11 +793,17 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                         if not answering:
                             say("Nobody on the team can answer right now. Say who is on the team to hear why.")
                             return
+                        in_parallel = bool(council_cfg.get("parallel", True))
+                        if not in_parallel:
+                            # Whoever answered fastest last time goes first, so the
+                            # first voice comes as soon as it does when all are asked at once
+                            answering = sorted(answering, key=lambda m: pace.get(m, float("inf")))
                         run_council(
                             prompt, answering, display_names, ask_member, transcript_for,
-                            parallel=bool(council_cfg.get("parallel", True)), context=context,
+                            parallel=in_parallel, context=context,
                             reply_order=council_cfg.get("reply_order", "completion"), on_reply=on_reply,
                             tone=tone, roles={m: dispatcher.adapters[m].role for m in answering},
+                            on_answer=on_answer,
                         )
                     elif use_tmux:
                         sent = tmux.send_prompt(target, prompt)
@@ -1299,11 +1319,14 @@ def main():
             if target.lower() != "team":
                 members = [m for m in config["groups"][group_key]["members"] if m in dispatcher.adapters]
             members = [m for m in members if not dispatcher.adapters[m].unavailable()]
-            for member, reply in run_council(prompt, members, names, dispatcher.dispatch, lambda m: "",
-                                             parallel=bool(council_cfg.get("parallel", True)),
-                                             reply_order=council_cfg.get("reply_order", "completion"),
-                                             roles={m: dispatcher.adapters[m].role for m in members}):
-                show_reply(names.get(member, member), reply)
+            heard = StateManager()
+            run_council(prompt, members, names, dispatcher.dispatch,
+                        lambda m: heard.recent_transcript(exclude_assistant=m, names=names),
+                        parallel=bool(council_cfg.get("parallel", True)),
+                        reply_order=council_cfg.get("reply_order", "completion"),
+                        roles={m: dispatcher.adapters[m].role for m in members},
+                        on_answer=lambda member, result: heard.record_turn(member, prompt, result[0]),
+                        on_reply=lambda member, reply, _voice, _speaker: show_reply(names.get(member, member), reply))
         else:
             key = target.lower()
             if key not in dispatcher.adapters:

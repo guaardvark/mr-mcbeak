@@ -258,5 +258,7 @@ council:
     - "everyone"
     - "hey everyone"
   members: ["claude", "grok", "antigravity", "cursor", "codex", "guaardvark"]   # with a team file: everyone in it
-  parallel: true
+  parallel: true                  # true: everyone is asked at once and no member hears another's answer to the
+                                  # same question. false: they answer in turn, fastest first, each hearing the
+                                  # ones before it and working while the one before is being spoken
   reply_order: completion         # completion (fastest first) or member (configured order)

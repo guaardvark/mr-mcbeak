@@ -109,8 +109,11 @@ Speaking to it by name tries it again, and one good answer puts it back.
   commands reached the right assistant, and 1 of 200 unaddressed LibriSpeech
   clips woke one.
 - `Hey Team ...` asks every member of the council. They answer one after another
-  in their own voices. Parallel replies share prior context; sequential replies
-  also see earlier answers from the current round.
+  in their own voices. Asked all at once (`council.parallel: true`) every
+  member knows the conversation so far but not what the others say to this
+  question. With `parallel: false` they answer in turn, each hearing the ones
+  before it, so a later member adds to an answer or disagrees with it instead
+  of repeating it.
 - For 30 seconds after a reply you can keep talking without a wake word.
 - What counts as speech in the live microphone is decided by Silero VAD
   (`audio.vad: silero`, the model faster-whisper ships, about 0.04 ms per
@@ -324,7 +327,9 @@ clears the bar.
 Council requests run in parallel by default, using a snapshot of prior context.
 `council.reply_order: completion` speaks ready replies first; set `member` to
 retain configured member order. Use `parallel: false` when each member should
-see earlier answers from the current round.
+hear the answers before its own: members are then asked one at a time, the one
+that answered fastest last time first, and the next member is already working
+while a reply is being spoken.
 
 Run `mcbeak --doctor` to check the team, audio devices, voice models,
 workspaces, CLI installation and permission flags without sending model prompts.

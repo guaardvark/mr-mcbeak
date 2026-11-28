@@ -4,6 +4,8 @@ each member sees what the others said recently, and the replies are spoken one
 after another in each member's own voice.
 """
 import logging
+import queue
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Dict, List, Optional, Tuple
@@ -27,11 +29,12 @@ SPOKEN_SYSTEM = (
 
 def build_prompt(prompt: str, assistant_id: str, display_name: str, transcript: str,
                  participants: List[str], council: bool = False, max_sentences: int = 3,
-                 tone: str = "", hint: bool = True, role: str = "") -> str:
+                 tone: str = "", hint: bool = True, role: str = "", in_turn: bool = False) -> str:
     """Wrap the user's words with the spoken-reply hint, the shared transcript
     and, when the tone model heard something clear, a note on the tone of voice.
     hint=False for an assistant that already has the hint as its system prompt;
-    role is the member's standing brief from the team file."""
+    role is the member's standing brief from the team file; in_turn when the
+    members answer one after another and this one hears those before it."""
     parts = []
     if council:
         others = ", ".join(p for p in participants if p != display_name) or "nobody else"
@@ -40,6 +43,10 @@ def build_prompt(prompt: str, assistant_id: str, display_name: str, transcript: 
             f"Answer as yourself in at most {max_sentences} short spoken sentences; you may agree or "
             "disagree with the others by name. Do not narrate tools, subagents, or your process.\n"
         )
+        if in_turn:
+            parts.append("The team answers in turn, and anyone who answered this question before you is in the "
+                         "conversation below. Say what you add or where you differ; when they have covered it, "
+                         "agree in a few words and do not repeat them.\n")
     elif hint:
         parts.append(SPOKEN_HINT)
     if role and (council or hint):
@@ -71,11 +78,19 @@ def run_council(
     on_reply: Optional[Callable[[str, str, str, int], None]] = None,
     tone: str = "",
     roles: Optional[Dict[str, str]] = None,
+    on_answer: Optional[Callable[[str, Tuple[str, str, int]], None]] = None,
 ) -> List[Tuple[str, str]]:
     """
     Ask every member the same question. Return replies in playback order.
-    Parallel turns snapshot prior context and default to completion order;
-    sequential turns include preceding replies when transcript_for exposes them.
+
+    Parallel: everyone is asked at once from the same snapshot of the
+    conversation, so no member hears another's answer to this question.
+
+    In turn (parallel=False): members are asked one after another in the order
+    given. on_answer(member, result) is called the moment a reply arrives, so a
+    caller that records it there lets transcript_for show it to the next
+    member. on_reply (the voice) runs on its own thread, so the next member is
+    already working while this reply is being spoken.
     """
     names = [display_names.get(m, m.title()) for m in members]
 
@@ -85,7 +100,7 @@ def run_council(
         full = build_prompt(
             prompt, member, display_names.get(member, member.title()),
             snapshots[member] if parallel else transcript_for(member), names, council=True, max_sentences=2,
-            tone=tone, role=(roles or {}).get(member, ""),
+            tone=tone, role=(roles or {}).get(member, ""), in_turn=not parallel and len(members) > 1,
         )
         try:
             if context and context.cancelled.is_set():
@@ -132,8 +147,29 @@ def run_council(
                 future.cancel()
             pool.shutdown(wait=False, cancel_futures=True)
     else:
-        for member in members:
-            if context and context.cancelled.is_set():
-                break
-            deliver(member, ask(member))
+        spoken: "queue.Queue" = queue.Queue()
+
+        def speak():
+            while True:
+                item = spoken.get()
+                if item is None:
+                    return
+                deliver(*item)
+
+        voice = threading.Thread(target=speak, name="council-speech", daemon=True)
+        voice.start()
+        try:
+            for member in members:
+                if context and context.cancelled.is_set():
+                    break
+                result = ask(member)
+                if context and context.cancelled.is_set():
+                    break
+                if on_answer:
+                    on_answer(member, result)
+                spoken.put((member, result))
+        finally:
+            spoken.put(None)
+            while voice.is_alive() and not (context and context.cancelled.is_set()):
+                voice.join(0.1)
     return results
