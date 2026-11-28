@@ -68,7 +68,12 @@ class GuaardvarkAdapter(BaseAdapter):
         try:
             resp = self.post_json(
                 self.api_url,
-                {"message": prompt, "session_id": self.session_id or "voice_cockpit", "use_rag": self.use_rag},
+                # bypass_rules: the endpoint otherwise picks a handler by keyword. "check", "review" or
+                # "analyze" with "file", "document" or "code" anywhere in the message goes to its
+                # uploaded-file handler, which answers with a list of indexed file names, and a team
+                # prompt always holds "Claude Code". Seen 2026-11-28: "Hey team, mic check" got such a list.
+                {"message": prompt, "session_id": self.session_id or "voice_cockpit", "use_rag": self.use_rag,
+                 "bypass_rules": True},
                 context=context,
             )
             if resp is None or (context and context.cancelled.is_set()):
