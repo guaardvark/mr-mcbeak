@@ -27,6 +27,34 @@ SPOKEN_SYSTEM = (
 )
 
 
+# How a member opens its reply in a team conversation, so the listener knows
+# whose voice it is. They are used in rotation; one opening every time sounds
+# like an announcer reading the team out, not like the team talking.
+LEAD_INS = ("{name} here.", "{name} speaking.", "This is {name}.", "{name}.")
+_LEAD_IN_SHAPES = ("{name} here", "{name} speaking", "this is {name}", "{name} says:", "{name}")
+
+
+def with_lead_in(name: str, text: str, turn: int = 0) -> str:
+    """`text` with the member's name in front, in the `turn`-th form. A reply
+    that already opens with the name ("Grok here, ...") is left as it is."""
+    opening = text.lstrip().lower()
+    if any(opening.startswith(part) for part in {name.lower(), name.split()[0].lower(), f"this is {name.split()[0].lower()}"}):
+        return text
+    return f"{LEAD_INS[turn % len(LEAD_INS)].format(name=name)} {text}"
+
+
+def without_lead_in(name: str, text: str) -> str:
+    """`text` as the member said it, with the name put in front by
+    with_lead_in (or by older versions, "<name> says:") taken off."""
+    for shape in _LEAD_IN_SHAPES:
+        lead = shape.format(name=name)
+        if text.lower().startswith(lead.lower()):
+            rest = text[len(lead):]
+            if lead.endswith(":") or rest[:1] == ".":
+                return rest.lstrip(". ")
+    return text
+
+
 def build_prompt(prompt: str, assistant_id: str, display_name: str, transcript: str,
                  participants: List[str], council: bool = False, max_sentences: int = 3,
                  tone: str = "", hint: bool = True, role: str = "", in_turn: bool = False) -> str:

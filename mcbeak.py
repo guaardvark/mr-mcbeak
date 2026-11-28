@@ -12,6 +12,7 @@ import threading
 import logging
 import argparse
 import faulthandler
+import itertools
 import re
 from pathlib import Path
 from typing import Optional
@@ -40,7 +41,7 @@ from core import team
 from core.sessions import SessionStore
 from core.live_feed import LiveFeed
 from core.speech_stream import SentenceFeed
-from core.council import build_prompt, run_council
+from core.council import build_prompt, run_council, with_lead_in
 from core import project as teamwork
 from core.single_instance import InstanceLock, describe, other_copies, stop_copies
 from core.status_server import StatusServer, port_from
@@ -632,13 +633,16 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                        turn=context.id if context else None,
                        seconds=context.answered.get(member) if context else None)
 
+    # Counts the replies given with the speaker's name in front, to vary how the name is said
+    announced = itertools.count()
+
     def speak_reply(member: str, reply: str, voice_file: str, speaker_id: int, announce: bool = False, context=None):
         if context and context.cancelled.is_set():
             return
         show_live_reply(member, reply, context)
         spoken = extract_speakable_text(reply)
         if announce:
-            spoken = f"{display_names.get(member, member)} says: {spoken}"
+            spoken = with_lead_in(display_names.get(member, member), spoken, next(announced))
         logger.info(f"Speaking ({member}): {spoken!r}")
         conversation.speak(spoken, voice_file, speaker_id, context, who=member)
 

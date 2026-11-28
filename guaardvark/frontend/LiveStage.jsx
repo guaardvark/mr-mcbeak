@@ -329,15 +329,21 @@ const MemberCard = ({ member, colour, now, called, role }) => {
   return member.sitting_out ? <Tooltip title={`Sitting out: ${member.sitting_out}`}>{card}</Tooltip> : card;
 };
 
+// In a team reply the voice opens with the speaker's name ("Grok here.", "This is Grok."); the
+// caption's label already names the speaker, so the opening is not shown again.
+const withoutLeadIn = (name, sentence) => {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return sentence.replace(new RegExp(`^(?:this is ${escaped}|${escaped}(?: here| speaking)?)\\.\\s*`, "i"), "");
+};
+
 /** The sentence being spoken now, large, in the speaker's colour. */
 const Caption = ({ member, colour }) => (
   <Box sx={{ minHeight: 96, display: "flex", flexDirection: "column", justifyContent: "center", textAlign: "center", px: 2 }}>
-    {member && member.saying ? (
+    {member && member.saying && withoutLeadIn(member.name, member.saying) ? (
       <Box key={`${member.key}-${member.saying}`} sx={{ animation: `${rise} 220ms ease-out`, ...calm }}>
         <Typography variant="overline" sx={{ color: colour, letterSpacing: 2 }}>{member.name}</Typography>
         <Typography sx={{ fontSize: { xs: 20, md: 26 }, fontWeight: 600, lineHeight: 1.3 }}>
-          {/* In a team reply the voice leads with "<name> says:"; the label above already names the speaker. */}
-          {member.saying.startsWith(`${member.name} says: `) ? member.saying.slice(member.name.length + 7) : member.saying}
+          {withoutLeadIn(member.name, member.saying)}
         </Typography>
       </Box>
     ) : null}

@@ -28,6 +28,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from core.council import without_lead_in
+
 _LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \[(\w+)\] (.*)$")
 _START = re.compile(r"^Starting (.+)\.\.\.$")
 _ADAPTER = re.compile(r"^Registered assistant adapter: (.+) \(([^()]+)\)$")
@@ -141,8 +143,7 @@ def build_entries(records: Iterable[Tuple[datetime, str, str]]) -> List[Entry]:
 
     def reply(when: datetime, key: str, text: str) -> Entry:
         speaker = name_of(key)
-        if text.startswith(f"{speaker} says: "):
-            text = text[len(speaker) + 7:]
+        text = without_lead_in(speaker, text)
         failed = _FAILED.match(text)
         entry = Entry(when, "note" if failed else "reply", speaker,
                       "could not answer" if failed else text, member=key,
