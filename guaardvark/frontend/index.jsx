@@ -6,6 +6,6 @@ const VoiceTeamPage = lazy(() => import("./VoiceTeamPage"));
 
 export default {
   routes: [{ path: "/voice-team", element: <VoiceTeamPage /> }],
-  navGroups: [{ label: "Voice", items: [{ text: "Voice Team", icon: <RecordVoiceOverIcon />, path: "/voice-team" }] }],
+  navGroups: [{ label: "Agents", items: [{ text: "Voice Team", icon: <RecordVoiceOverIcon />, path: "/voice-team" }] }],
   pageContext: { routeMap: { "/voice-team": { page: "Voice Team", entityType: null } } },
 };
