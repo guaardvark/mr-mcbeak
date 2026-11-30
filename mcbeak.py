@@ -306,7 +306,7 @@ def job_settings(config: dict) -> dict:
         "enabled": bool(cfg.get("enabled", True)),
         "lead": str(cfg.get("lead") or "").strip().lower(),
         "rounds": max(1, int(cfg.get("rounds", 2))),
-        "turn_seconds": max(30, int(cfg.get("turn_seconds", 900))),
+        "turn_seconds": max(30, int(cfg.get("turn_seconds", 1800))),
         "folder": cfg.get("folder") or None,
     }
 

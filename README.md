@@ -156,7 +156,7 @@ A member can do in a job what it can do in any other turn, no more: a
 read-only member reads and writes text, and one with `permissions: full` works
 with the tools its own program has. A Guaardvark or Ollama member takes part
 in text; neither has tools or files here. One part may take up to
-`council.together.turn_seconds` (900).
+`council.together.turn_seconds` (1800).
 
 In a terminal, without the microphone:
 

@@ -268,8 +268,9 @@ council:
     enabled: true
     # lead: "claude"              # Who leads when you name nobody ("with Grok leading"). Left out: default_assistant
     rounds: 2                     # Rounds of work: the first, and one more if the lead sends parts back
-    turn_seconds: 900             # How long one member may work on its part (a spoken answer gets
+    turn_seconds: 1800            # How long one member may work on its part (a spoken answer gets
                                   # timeout_seconds, 120). On 2026-11-28 the longest part in three text jobs
-                                  # by six members was 129 s, the lead writing its plan. 900 is chosen, not
-                                  # measured: room for a member that starts a render and waits for it
+                                  # by six members was 129 s, the lead writing its plan. On 2026-11-30 a
+                                  # Grok part waited 14.6 min on its service before answering, just inside
+                                  # the old 900. 1800 is chosen, not measured.
     # folder: "~/team-jobs"       # Where each job's board is kept. Left out: ~/.local/state/mcbeak/projects
