@@ -35,6 +35,10 @@ class TestTextSanitizer(unittest.TestCase):
         self.assertIn("System Overview", cleaned)
         self.assertIn("the documentation", cleaned)
 
+    def test_guaardvark_is_spoken_gard_vark(self):
+        cleaned = clean_text_for_tts("Guaardvark writes the tagline; GUAARDVARK's page is at https://guaardvark.com.")
+        self.assertEqual(cleaned, "Guardvark writes the tagline; Guardvark's page is at link.")
+
     def test_split_into_sentences(self):
         text = "Hello there! This is sentence one. And here is sentence two? That's all."
         sentences = split_into_sentences(text)

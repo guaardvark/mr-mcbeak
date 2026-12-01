@@ -5,6 +5,13 @@ so that synthesized speech sounds natural and conversational.
 """
 import re
 
+# Names the voices would misread, spelled the way they are said. Both phonemizers (Kokoro's and Piper's espeak)
+# read "Guaardvark" as "gwaard-vark"; it is said "GARD-vark", like "guard" with "vark" on the end, and
+# "Guardvark" gives exactly /ɡˈɑːɹdvɑːɹk/ in Kokoro (en-us, en-gb) and Piper.
+SPOKEN_FORMS = [
+    (re.compile(r"\bguaardvark", re.IGNORECASE), "Guardvark"),
+]
+
 
 def clean_text_for_tts(text: str) -> str:
     """
@@ -46,6 +53,9 @@ def clean_text_for_tts(text: str) -> str:
 
     # URLs: replace http(s)://... with "link"
     s = re.sub(r'https?://\S+', 'link', s)
+
+    for pattern, spoken in SPOKEN_FORMS:
+        s = pattern.sub(spoken, s)
 
     # Multiple exclamation/question marks: !??! -> !
     s = re.sub(r'[!]{2,}', '!', s)
