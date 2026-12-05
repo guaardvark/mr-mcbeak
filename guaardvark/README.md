@@ -10,8 +10,7 @@ This folder is a Guaardvark extension. Linked into a Guaardvark install it adds:
   shows who is thinking and who is speaking, the sentence being spoken, and
   what you asked and each reply, written out as it arrives for the assistants
   that stream. When the team works on a job together it also shows who leads,
-  each member's part and how far it is, the work handed in and the result. Below it: who is on the team with each member's kind, voice
-  and permissions, adding and removing members, and the settings file.
+  each member's part and how far it is, the work handed in and the result. Questions waiting their turn are listed, and a Stop work button (or Esc) stops whoever is working. Below it: who is on the team with each member's kind and permissions, a voice to choose for each member with a button to hear it first, adding and removing members, and the settings file.
 - `/api/mcbeak` in the Guaardvark server, which the page uses.
 
 Mr. McBeak still runs on its own from the same checkout. Nothing here changes
@@ -43,8 +42,8 @@ only one copy can hold the microphone.
 | `plugin/plugin.json` | Registers the service: id `mcbeak`, `127.0.0.1:8214`, off by default |
 | `plugin/scripts/start.sh` | Runs `mcbeak --listen --status-port 8214` with no terminal and waits for `/health` |
 | `plugin/scripts/stop.sh` | Stops that listener and checks it is gone; a copy run in a terminal is left alone |
-| `api/mcbeak_api.py` | `GET /api/mcbeak/status`, `/api/mcbeak/live` and `/api/mcbeak/live/stream`, `GET` and `PUT` `/api/mcbeak/team` and `/api/mcbeak/settings` |
-| `bridge.py` | Reads and writes the two files for the API, in its own process with Mr. McBeak's Python |
+| `api/mcbeak_api.py` | `GET /api/mcbeak/status`, `/api/mcbeak/live` and `/api/mcbeak/live/stream`, `GET` and `PUT` `/api/mcbeak/team` and `/api/mcbeak/settings`, `GET /api/mcbeak/voice-sample`, `POST /api/mcbeak/interrupt` |
+| `bridge.py` | Reads and writes the two files and speaks a voice sample for the API, in its own process with Mr. McBeak's Python |
 | `frontend/` | The Voice Team page |
 
 The page edits `~/.config/mcbeak/team.yaml`, the file `mcbeak team add` writes,
@@ -67,7 +66,7 @@ page the conversation under way: what you said to the team, each reply, and
 who is thinking or speaking. That is held in the listener's memory, not
 written anywhere by the page or the API, and Guaardvark passes it only to a
 browser on the machine itself. Speech that named no one is counted there,
-never quoted.
+never quoted. `POST /interrupt` stops whoever is working; it needs the header `X-McBeak: interrupt`, which a page on another site cannot send, and Guaardvark passes it on only from a browser on the machine itself.
 
 The log Guaardvark shows for the plugin holds start, stop and error lines
 written by the two scripts. The conversation log stays in

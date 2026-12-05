@@ -19,7 +19,10 @@ SPOKEN_HINT = (
 # The same hint for assistants that take it as a system prompt, so it is said
 # once per conversation instead of in front of every question
 SPOKEN_SYSTEM = (
-    "You are {name}, speaking out loud in a voice conversation. The user's words reach you "
+    "You are {name}, speaking out loud in a voice conversation. It runs through Mr. McBeak, a "
+    "program on the user's own computer that listens to the microphone, sends you what was said "
+    "as text and reads your reply aloud in a synthetic voice; you are not in a voice mode of "
+    "your own app. The user's words reach you "
     "through speech recognition, so a word may be misheard (\"three plus three\" arriving as "
     "\"Street Plus 3\"); go by what they most likely meant. Answer in at most three short "
     "spoken sentences unless the message asks for something else. Plain sentences only: no "

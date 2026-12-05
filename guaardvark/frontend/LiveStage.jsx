@@ -3,6 +3,7 @@
 // live feed (GET /api/mcbeak/live); nothing here is animated on a guess.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Chip, Paper, Tooltip, Typography } from "@mui/material";
+import StopIcon from "@mui/icons-material/Stop";
 import { alpha, keyframes } from "@mui/material/styles";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
@@ -175,7 +176,7 @@ const headline = (doc, running) => {
   if (!doc.microphone.open) return { title: "Starting", detail: "The microphone is not open yet." };
   const speaking = doc.members.filter((m) => m.state === "speaking");
   const thinking = doc.members.filter((m) => m.state === "thinking");
-  if (speaking.length) return { title: `${speaking[0].name} is speaking`, detail: "Talk over the reply to stop it." };
+  if (speaking.length) return { title: `${speaking[0].name} is speaking`, detail: "Talk over the reply to quiet it." };
   if (thinking.length) {
     const names = thinking.map((m) => m.name);
     return {
@@ -433,6 +434,7 @@ const Transcript = ({ events, doc, colourOf }) => {
         }
         if (e.type === "control") return <Note key={e.seq}>You said "{e.text}"</Note>;
         if (e.type === "interrupted") return <Note key={e.seq}>Interrupted</Note>;
+        if (e.type === "stopped") return <Note key={e.seq}>Stopped by {e.how}; anything waiting was dropped</Note>;
         if (e.type === "job") {
           if (e.stage === "started") return <Note key={e.seq}>The team is working on this together. {e.lead_name} leads.</Note>;
           if (e.stage === "handed_in") {
@@ -480,9 +482,49 @@ const PROBLEMS = {
   "not-here": "The live conversation shows on the machine itself. Open this page in a browser on that machine.",
 };
 
+/** The questions waiting behind the turn under way, oldest first. */
+const Waiting = ({ queue }) => (
+  <Box sx={{ px: 2, pb: 1 }}>
+    <Typography variant="caption" sx={{ color: "text.secondary" }}>
+      Waiting their turn. Nothing you say stops the work under way; it is asked next.
+    </Typography>
+    {queue.map((q, i) => (
+      <Typography key={q.turn} variant="body2" sx={{ color: "text.secondary", animation: `${rise} 0.25s ease-out`, ...calm }}>
+        {i + 1}. To {q.name}: {q.text}
+      </Typography>
+    ))}
+  </Box>
+);
+
 const LiveStage = ({ running, busy, canSwitch, onSwitch, version, switchError }) => {
   const { doc, events, problem } = useLive();
   const live = running ? doc : null;
+  const queue = (live && live.queue) || [];
+  const working = Boolean(live) && (queue.length > 0 || live.members.some((m) => m.state !== "idle"));
+  const [stopError, setStopError] = useState(null);
+
+  const stopWork = async () => {
+    try {
+      const reply = await fetch(`${BASE_URL}/mcbeak/interrupt`, { method: "POST" });
+      const body = await reply.json().catch(() => ({}));
+      setStopError(reply.ok ? null : body.error || body.message || "The work could not be stopped from here.");
+    } catch {
+      setStopError("Guaardvark did not answer.");
+    }
+  };
+
+  // Escape stops the work, as it does in the listener's own terminal. A key
+  // pressed in a text field, a menu or a dialog belongs to that control.
+  useEffect(() => {
+    if (!working) return undefined;
+    const onKey = (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest("input, textarea, select, [role='listbox'], [role='menu'], [role='dialog']")) return;
+      stopWork();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [working]);
   const colours = useMemo(() => {
     const map = {};
     ((doc && doc.members) || []).forEach((m, i) => { map[m.key] = COLOURS[i % COLOURS.length]; });
@@ -517,11 +559,17 @@ const LiveStage = ({ running, busy, canSwitch, onSwitch, version, switchError })
           <Typography variant="body2" sx={{ color: "text.secondary", minHeight: 20 }}>{head.detail}</Typography>
         </Box>
         {running && version && <Chip size="small" variant="outlined" label={`Mr. McBeak ${version}`} />}
+        {working && (
+          <Tooltip describeChild title="Stops whoever is working and drops the questions waiting. Esc does the same.">
+            <Button variant="contained" color="error" startIcon={<StopIcon />} onClick={stopWork}>Stop work</Button>
+          </Tooltip>
+        )}
         <Button variant={running ? "outlined" : "contained"} disabled={busy || !canSwitch} onClick={() => onSwitch(!running)}>
           {running ? "Stop listening" : "Start listening"}
         </Button>
       </Box>
       {switchError && <Alert severity="error" sx={{ mx: 2, mb: 1 }}>{switchError}</Alert>}
+      {stopError && <Alert severity="error" sx={{ mx: 2, mb: 1 }} onClose={() => setStopError(null)}>{stopError}</Alert>}
       {running && problem && <Alert severity="info" sx={{ mx: 2, mb: 2 }}>{PROBLEMS[problem]}</Alert>}
 
       {live && (
@@ -533,6 +581,7 @@ const LiveStage = ({ running, busy, canSwitch, onSwitch, version, switchError })
           </Box>
           {job && <JobPanel job={job} colourOf={colourOf} />}
           <Caption member={speaker} colour={speaker ? colourOf(speaker.key) : undefined} />
+          {queue.length > 0 && <Waiting queue={queue} />}
           <Box sx={{ borderTop: 1, borderColor: "divider" }}>
             <Transcript events={events} doc={live} colourOf={colourOf} />
           </Box>

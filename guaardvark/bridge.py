@@ -4,7 +4,7 @@
 That API runs this as a separate process, so none of this app's modules are
 loaded into the Guaardvark server:
 
-    python guaardvark/bridge.py team-get | team-put | settings-get | settings-put
+    python guaardvark/bridge.py team-get | team-put | settings-get | settings-put | voice-sample
 
 A put reads one JSON object on stdin. One JSON object is printed:
 {"ok": true, "data": ...} or {"ok": false, "error": "what to fix"}.
@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 import yaml  # noqa: E402
 
-from core import local_settings, team  # noqa: E402
+from core import local_settings, team, voices  # noqa: E402
 from core.diagnostics import validate_config  # noqa: E402
 
 
@@ -37,6 +37,7 @@ def team_view(config: dict) -> dict:
             "kind": entry.get("kind"),
             "voice": entry.get("voice"),
             "voice_speaker": entry.get("voice_speaker", 0),
+            "voice_chosen": bool(member.get("voice")),   # false: handed out, nobody else has it
             "permissions": entry.get("permissions"),
             "model": entry.get("model") or "",
             "folder": entry.get("folder") or entry.get("workspace") or "",
@@ -47,6 +48,7 @@ def team_view(config: dict) -> dict:
         "exists": team.read_team() is not None,
         "kinds": list(team.KINDS),
         "cloud_kinds": list(team.CLOUD_KINDS),
+        "voices": voices.available(config, ROOT),
         "members": rows,
         "groups": team.read_groups(),
     }
@@ -56,6 +58,17 @@ def team_put(payload: dict) -> dict:
     config = local_settings.apply(shipped_config())
     team.replace_team(config, payload.get("members"), payload.get("groups"), root=ROOT)
     return team_view(config)
+
+
+def voice_sample(payload: dict) -> dict:
+    """A short line in one voice, as a base64 WAV, to hear it before choosing it."""
+    import base64
+    config = local_settings.apply(shipped_config())
+    name = " ".join(str(payload.get("name") or "").split())[:40]
+    text = f"Hello, this is {name}. This is how I sound when I answer." if name \
+        else "Hello. This is how I sound when I answer."
+    audio = voices.sample(str(payload.get("voice") or ""), payload.get("voice_speaker") or 0, text, config, ROOT)
+    return {"wav": base64.b64encode(audio).decode("ascii")}
 
 
 def settings_view() -> dict:
@@ -93,6 +106,7 @@ COMMANDS = {
     "team-put": team_put,
     "settings-get": lambda payload: settings_view(),
     "settings-put": settings_put,
+    "voice-sample": voice_sample,
 }
 
 
@@ -102,7 +116,7 @@ def main(argv) -> int:
         return 2
     try:
         payload = {}
-        if argv[1].endswith("-put"):
+        if argv[1].endswith("-put") or argv[1] == "voice-sample":
             payload = json.load(sys.stdin)
             if not isinstance(payload, dict):
                 raise ValueError("The request must be a JSON object.")

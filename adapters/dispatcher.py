@@ -38,6 +38,10 @@ _ACCOUNT_PROBLEM = re.compile(
     r"unauthori[sz]ed|authentication|rate.?limit|quota|usage limit|overloaded", re.I)
 
 
+def _without_voice(cfg: dict) -> dict:
+    return {k: v for k, v in cfg.items() if k not in ("voice", "voice_speaker")}
+
+
 def account_problem(error: str) -> bool:
     return bool(_ACCOUNT_PROBLEM.search(error or ""))
 
@@ -56,16 +60,20 @@ class AdapterDispatcher:
         self.sessions = sessions
         # "group:<name>" -> member keys, for "new conversation" said to a group
         self.groups: Dict[str, list] = {}
+        # Members whose voice alone changed in the last update()
+        self.revoiced: list = []
         self._restored = set()
         self.update(config_assistants)
 
     def update(self, config_assistants: Dict[str, dict]):
         """Make the registry match the members given. A member whose settings
         did not change keeps its adapter, and with it its conversation.
-        Returns (added keys, removed keys)."""
+        A member whose voice alone changed keeps them too and is listed in
+        `revoiced`. Returns (added keys, removed keys)."""
         current = {key: a for key, a in self.adapters.items() if getattr(a, "member_key", None) == key}
         adapters: Dict[str, BaseAdapter] = {}
         added = []
+        self.revoiced = []
         for key, cfg in config_assistants.items():
             kind = cfg.get("kind") or cfg.get("target_id", key)
             cls = ADAPTER_CLASSES.get(kind) or ADAPTER_CLASSES.get(key)
@@ -73,6 +81,13 @@ class AdapterDispatcher:
                 logger.warning(f"Team member {key!r} has an unknown kind {kind!r}; left out")
                 continue
             adapter = current.get(key)
+            if adapter is not None and type(adapter) is cls and adapter.config != cfg \
+                    and _without_voice(adapter.config) == _without_voice(cfg):
+                # Only how it sounds changed: the same process and conversation carry on
+                adapter.config = cfg
+                adapter.voice_file = cfg.get("voice", adapter.voice_file)
+                adapter.voice_speaker = cfg.get("voice_speaker", 0)
+                self.revoiced.append(key)
             if adapter is None or adapter.config != cfg or type(adapter) is not cls:
                 adapter = cls(dict(cfg))
                 adapter.config = cfg

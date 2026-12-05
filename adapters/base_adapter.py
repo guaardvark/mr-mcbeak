@@ -35,6 +35,51 @@ def find_program(configured: Optional[str], default: str) -> str:
     return shutil.which(name) or name
 
 
+def descendants(pid: int) -> list:
+    """Every process started by `pid`, directly or not, nearest first. A
+    command an assistant put in the background has a process group of its own,
+    so stopping the assistant's group alone leaves it running. Empty where
+    /proc is not there to read (macOS)."""
+    parents = {}
+    try:
+        for entry in os.listdir("/proc"):
+            if entry.isdigit():
+                try:
+                    with open(f"/proc/{entry}/stat", "rb") as stat:
+                        # "pid (name) state ppid ...": the name may hold spaces and brackets
+                        parents[int(entry)] = int(stat.read().rsplit(b")", 1)[1].split()[1])
+                except (OSError, ValueError, IndexError):
+                    continue
+    except OSError:
+        return []
+    found, layer = [], [pid]
+    while layer:
+        layer = [child for child, parent in parents.items() if parent in layer and child not in found]
+        found += layer
+    return found
+
+
+def stop_tree(proc, wait: float = 0.5):
+    """Stop a process started with start_new_session, and everything it started."""
+    started = descendants(proc.pid)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            pass
+        for child in started:
+            try:
+                os.kill(child, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        try:
+            proc.wait(timeout=wait)
+        except subprocess.TimeoutExpired:
+            continue
+        if not any(os.path.exists(f"/proc/{child}") for child in started):
+            return
+
+
 class BaseAdapter(ABC):
     """
     Abstract interface for invoking a CLI or API assistant.
@@ -128,15 +173,8 @@ class BaseAdapter(ABC):
             while True:
                 cancelled = context and context.cancelled.is_set()
                 if cancelled or time.monotonic() >= deadline:
-                    try:
-                        os.killpg(proc.pid, signal.SIGTERM)
-                        proc.communicate(timeout=0.5)
-                    except (ProcessLookupError, subprocess.TimeoutExpired):
-                        try:
-                            os.killpg(proc.pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                        proc.communicate()
+                    stop_tree(proc)
+                    proc.communicate()
                     if cancelled:
                         return ""
                     raise subprocess.TimeoutExpired(cmd, timeout)
@@ -201,15 +239,7 @@ class BaseAdapter(ABC):
         deadline = time.monotonic() + self.timeout
 
         def stop_process():
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(proc.pid, sig)
-                    proc.wait(timeout=0.5)
-                    return
-                except ProcessLookupError:
-                    return
-                except subprocess.TimeoutExpired:
-                    continue
+            stop_tree(proc)
 
         while True:
             if context and context.cancelled.is_set():

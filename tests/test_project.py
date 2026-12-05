@@ -250,10 +250,11 @@ class BargeInTests(unittest.TestCase):
         self.assertTrue(hushed.is_set())
         self.assertEqual(voice.stopped, 1)
         self.assertFalse(context.cancelled.is_set())
-        # Once the result is in, talking over the lead's last words is an ordinary interruption
+        # Once the result is in, talking over the lead's last words quiets the rest of the turn
         board.finished = True
         conversation.barge_in()
-        self.assertTrue(context.cancelled.is_set())
+        self.assertTrue(context.hushed.is_set())
+        self.assertFalse(context.cancelled.is_set())
 
 
 if __name__ == "__main__":

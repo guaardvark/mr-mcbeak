@@ -16,6 +16,20 @@ class TurnContext:
     reply_finished_at: Optional[float] = None  # set when the reply was spoken in full
     # Member key -> seconds from the end of the question to that member's reply arriving
     answered: dict = field(default_factory=dict)
+    # Who the turn is for and the words it carries. Words said for the same
+    # target while the turn still waits its place are added to `prompt`.
+    target: Optional[str] = None
+    prompt: str = ""
+    joinable: bool = True
+    # Set when the user talked over the reply: the rest of the turn is not
+    # spoken, but its work carries on and its reply is still shown and kept
+    hushed: threading.Event = field(default_factory=threading.Event)
+    # Set once whoever answers has started doing something (running a command,
+    # reading or changing a file). From then on the turn is never restarted to
+    # take in more words; they wait and are asked next.
+    acted: threading.Event = field(default_factory=threading.Event)
+    # When the turn's work began (None while it waits its place)
+    work_started_at: Optional[float] = None
 
     def note_answer(self, member: str):
         self.answered.setdefault(member, round(time.monotonic() - self.started_at, 1))
@@ -55,6 +69,8 @@ class PartContext:
         self.id = turn.id
         self._turn = turn
         self.cancelled = _EitherEvent(turn.cancelled)
+        self.hushed = turn.hushed
+        self.acted = turn.acted
 
     def cancel(self):
         self.cancelled.set()

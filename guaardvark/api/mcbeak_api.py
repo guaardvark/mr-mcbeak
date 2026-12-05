@@ -3,7 +3,9 @@
     GET       /status     the listener's /health, or {"running": false}
     GET       /live       the conversation as it happens (the listener's /live), this machine only
     GET       /live/stream  the same, as one held event stream
+    POST      /interrupt  stop whoever is working and drop the questions waiting, this machine only
     GET, PUT  /team       ~/.config/mcbeak/team.yaml, through core/team.py's rules
+    GET       /voice-sample  one line spoken in a voice (WAV), to hear it before choosing it
     GET, PUT  /settings   ~/.config/mcbeak/settings.yaml, checked as a start checks it
 
 The files are read and written by ../bridge.py in a process of its own, run
@@ -47,12 +49,14 @@ def _python() -> str:
     return str(own) if own.is_file() else sys.executable
 
 
-def _bridge(command: str, payload: dict | None = None):
+def _bridge(command: str, payload: dict | None = None, raw: bool = False):
+    """Run one bridge command. `raw` returns its data (or an error response)
+    instead of wrapping it as a success response."""
     try:
         done = subprocess.run(
             [_python(), str(BRIDGE), command],
             input=json.dumps(payload) if payload is not None else None,
-            capture_output=True, text=True, timeout=20, cwd=str(MCBEAK_ROOT),
+            capture_output=True, text=True, timeout=40, cwd=str(MCBEAK_ROOT),
         )
         result = json.loads(done.stdout)
     except subprocess.TimeoutExpired:
@@ -61,7 +65,7 @@ def _bridge(command: str, payload: dict | None = None):
         return error_response(f"Mr. McBeak's settings helper failed: {err}", 500)
     if not result.get("ok"):
         return error_response(result.get("error") or "The change was refused.", 422)
-    return success_response(result["data"])
+    return result["data"] if raw else success_response(result["data"])
 
 
 @mcbeak_bp.route("/status", methods=["GET"])
@@ -131,6 +135,31 @@ def live_stream():
 
     return Response(stream_with_context(events()), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@mcbeak_bp.route("/interrupt", methods=["POST"])
+def interrupt():
+    if not auth_guard.request_is_from_this_machine():
+        return error_response(NOT_HERE, 403)
+    ask = urllib.request.Request(f"{LISTENER}/interrupt", data=b"", method="POST", headers={"X-McBeak": "interrupt"})
+    try:
+        with _local.open(ask, timeout=5) as reply:
+            return success_response(json.loads(reply.read().decode("utf-8")))
+    except urllib.error.HTTPError:
+        return error_response("This listener was started before it could be stopped from here. Restart it.", 409)
+    except (urllib.error.URLError, OSError, ValueError):
+        return error_response("Mr. McBeak is not running.", 409)
+
+
+@mcbeak_bp.route("/voice-sample", methods=["GET"])
+def voice_sample():
+    import base64
+    data = _bridge("voice-sample", {"voice": request.args.get("voice", ""),
+                                    "voice_speaker": request.args.get("speaker", default=0, type=int) or 0,
+                                    "name": request.args.get("name", "")}, raw=True)
+    if not isinstance(data, dict):
+        return data   # the error response
+    return Response(base64.b64decode(data["wav"]), mimetype="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 @mcbeak_bp.route("/team", methods=["GET"])

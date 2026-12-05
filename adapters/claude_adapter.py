@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Optional, Dict, Any
-from adapters.base_adapter import BaseAdapter, find_program
+from adapters.base_adapter import BaseAdapter, find_program, stop_tree
 from core.approval import rule_prefix, subcommands
 from core.council import SPOKEN_SYSTEM
 from core.privacy import child_env
@@ -79,15 +79,7 @@ class ClaudeAdapter(BaseAdapter):
         with self._live_lock:
             live, self._live = self._live, None
         if live and live["proc"].poll() is None:
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(live["proc"].pid, sig)
-                    live["proc"].wait(timeout=0.5)
-                    break
-                except ProcessLookupError:
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
+            stop_tree(live["proc"])
 
     def _start_live_soon(self):
         threading.Thread(target=self._live_process, name="claude-warm", daemon=True).start()
@@ -155,6 +147,7 @@ class ClaudeAdapter(BaseAdapter):
                 continue
             if line is None:
                 return self._live_died(live)
+            self._note_work(line, context)
             if handle:
                 try:
                     handle(line)
@@ -169,6 +162,15 @@ class ClaudeAdapter(BaseAdapter):
                     if event.get("is_error"):
                         self.last_error = str(event.get("result") or event.get("subtype") or "error")[:200]
                     return line
+
+    @staticmethod
+    def _note_work(line: str, context):
+        """Mark the turn once Claude starts using a tool, so the listener
+        does not restart it to take in more words (core/turn_context.py)."""
+        if context is not None and '"type":"tool_use"' in line:
+            acted = getattr(context, "acted", None)
+            if acted is not None:
+                acted.set()
 
     def _live_died(self, live) -> Optional[str]:
         """The kept process ended by itself (signed out, session gone, crash)."""
@@ -350,7 +352,9 @@ class ClaudeAdapter(BaseAdapter):
             cmd += self._turn_flags(approved)
             try:
                 if on_text:
-                    raw = self._result_line(self.run_streaming(cmd, self._stream_handler(on_text), cwd=cwd, context=context))
+                    handle = self._stream_handler(on_text)
+                    raw = self._result_line(self.run_streaming(
+                        cmd, lambda line: (self._note_work(line, context), handle(line)), cwd=cwd, context=context))
                 else:
                     raw = self.run_subprocess(cmd, cwd=cwd, context=context)
             finally:

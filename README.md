@@ -78,6 +78,8 @@ mcbeak team add Ada claude --folder ~/site --model claude-haiku-5-5 \
     --role "You review changes before they land."
 mcbeak team add Gemma ollama --model gemma4:12b   # a model on your own machine
 mcbeak team remove Ada
+mcbeak team voice                              # the voices installed here
+mcbeak team voice Ada kokoro:af_heart --play   # give Ada a voice and hear it; "auto" hands one out again
 ```
 
 The first `add` or `remove` writes the team to `~/.config/mcbeak/team.yaml`
@@ -100,6 +102,8 @@ A copy that is listening notices the file change within half a second: the new
 member answers to its name without a restart and says so in its own voice.
 Editing the file by hand, or having another program write it, works the same
 way.
+
+A member's voice can be changed at any time, with `mcbeak team voice` or on the Voice Team page in Guaardvark. The listener says "This is my voice now." in the new voice, and the member keeps its process and its conversation.
 
 By voice, to the app's own name or to any member:
 
@@ -228,11 +232,8 @@ mcbeak project "tighten the README" --lead Grok --group reviewers --rounds 1
   mid-thought it waits up to three seconds (`audio.turn_*`, `max_silence_ms`).
   On pipecat's real-speech English test clips it caught 96% of finished turns
   and called 4.6% of unfinished ones finished.
-- Anything you add while an assistant is still working on your question joins
-  that question, so it answers both together instead of losing the first. The
-  same goes for a pause mid-sentence: carry on within a few seconds
-  (`audio.continuation_seconds`), before the reply has been spoken in full, and
-  the reply stops and the whole sentence is asked again as one question.
+- What you say while an assistant is working waits its turn. The work is not stopped; your words are asked next, and several things said to the same member while it works arrive as one question. Only an interrupt stops work under way (see Reliability and controls).
+- A pause mid-sentence joins up: carry on within a few seconds (`audio.continuation_seconds`), before the reply has been spoken in full, and the whole sentence is asked again as one question. That restart happens only while nothing has been done yet. Once the member has started a command or opened a file, the rest of your sentence waits its turn like anything else. Claude Code reports when it starts using a tool; for the other assistants three seconds of work stand in for that.
 - Claude's replies start playing as soon as the first sentence is written
   (`system.speak_early`), while the rest is still arriving. One-sentence
   answers play when they are complete.
@@ -377,7 +378,9 @@ more natural and Whisper understood it slightly better (65 of 67 words against
 63 for Piper's LibriTTS #430), but its first sentence takes about 0.35 s to
 synthesize on the CPU against 0.17 s. Clear male Kokoro voices: am_michael,
 am_adam, am_echo, am_eric, am_liam, am_onyx, and British bm_george, bm_lewis,
-bm_daniel, bm_fable. `mcbeak --test-voice` plays each assistant's voice.
+bm_daniel, bm_fable. `mcbeak --test-voice` plays each assistant's voice, and
+`mcbeak team voice` lists every voice installed (Kokoro's English voices and
+any Piper model in `tts.models_dir`).
 
 ## No NVIDIA GPU
 
@@ -433,18 +436,23 @@ unauthenticated requests can be ignored.
 
 ## Reliability and controls
 
-The follow-up window starts after the reply finishes, including interrupted
-replies. During an active conversation, say `stop`, `go to sleep`,
-`new conversation`, or `repeat that`; "stop please", "be quiet", "start over"
-and "say that again" are understood too. While passive, include a wake word.
-New conversation resets the active assistant (all members for Team) and clears
-shared history. Repeat replays the last spoken reply without another model call.
+Turns run one at a time, in the order you asked. Nothing you say stops work under way except an interrupt, and there are four ways to give one:
 
-Interruptions cancel the current turn and suppress remaining council replies.
-CLI process groups are terminated. A Guaardvark request already in progress is
+- say `stop` ("stop please", "be quiet" and "that's enough" are understood too);
+- press Esc in the terminal the listener runs in;
+- run `mcbeak --interrupt` from any terminal, which is the command to bind to a desktop keyboard shortcut;
+- press Stop work, or Esc, on the Voice Team page in Guaardvark.
+
+An interrupt stops whoever is working and drops the questions that were waiting. The member is told, with its next question, that the work was stopped on purpose, so it does not pick it up again.
+
+The other spoken controls: `go to sleep` quiets the voice and ends the follow-up window, and work under way carries on. `never mind` ("not you", "forget it") takes back your newest question: the last one waiting, or the one being worked on when none waits. `new conversation` ("start over") interrupts, resets the active assistant (all members for Team) and clears shared history. `repeat that` replays the last spoken reply without another model call. Talking over a reply quiets the rest of it; the work behind it finishes and the reply is still shown. A name on its own turns the attention to that member and stops nothing.
+
+The follow-up window starts after the reply finishes. While passive, include a wake word.
+
+An interrupt suppresses remaining council replies. The assistant's process is stopped together with everything it started, a command it put in the background included. A Guaardvark request already in progress is
 abandoned at once, so the next question is not kept waiting, and its late
 response is discarded; an Ollama reply stops generating. Backend
-turns are serialized while transcription remains available for local controls.
+turns run one after another while transcription stays available for the spoken controls.
 Talking over a reply has to beat the reply's own echo. The app knows what it
 is playing, learns from the first half second of playback how much of it
 comes back into the microphone, and asks a voice to be `audio.echo_margin`

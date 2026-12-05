@@ -17,6 +17,10 @@ questions and replies numbered after N (core/live_feed.py). It carries what
 was said to the team and what the team answered; speech that named no one is
 only counted. It is held in memory and goes nowhere but to whoever asks this
 address.
+
+`POST /interrupt` stops whoever is working and drops the questions waiting,
+like the Escape key in the listener's terminal. It must carry the header
+`X-McBeak: interrupt`, which a web page on another site cannot send here.
 """
 import json
 import logging
@@ -71,9 +75,11 @@ class StatusServer:
     """Serves /health, and /live when `live` is given, on the loopback
     interface from a daemon thread. `live(since)` returns the /live document."""
 
-    def __init__(self, port: int, state: Callable[[], Mapping], live: Optional[Callable[[int], Mapping]] = None):
+    def __init__(self, port: int, state: Callable[[], Mapping], live: Optional[Callable[[int], Mapping]] = None,
+                 interrupt: Optional[Callable[[], bool]] = None):
         self._state = state
         self._live = live
+        self._interrupt = interrupt
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -98,6 +104,18 @@ class StatusServer:
                     logger.exception("Status endpoint could not read the listener's state")
                     return self._send(500, {"error": "status unavailable"})
                 self._send(200, body)
+
+            def do_POST(self):
+                if urlsplit(self.path).path != "/interrupt" or owner._interrupt is None:
+                    return self._send(404, {"error": "not found"})
+                if self.headers.get("X-McBeak") != "interrupt":
+                    return self._send(403, {"error": "the X-McBeak: interrupt header is required"})
+                try:
+                    stopped = bool(owner._interrupt())
+                except Exception:
+                    logger.exception("Status endpoint could not interrupt")
+                    return self._send(500, {"error": "interrupt failed"})
+                self._send(200, {"stopped": stopped})
 
             def _send(self, code: int, body: dict):
                 data = json.dumps(body).encode("utf-8")

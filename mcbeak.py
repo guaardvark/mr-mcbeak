@@ -117,6 +117,22 @@ def bare_name(phrase: str) -> str:
     return " ".join(w.capitalize() for w in words)
 
 
+def rest_of_name(name: str, words: str, wake_words=None) -> bool:
+    """Whether `words`, heard after a member's wake word, are only the rest of
+    its name: "Claude Code" is often heard as "Claude, coat." and that is the
+    name on its own, not a question about a coat."""
+    called = team.spoken((wake_words or [name])[0]).split()
+    called = [w for w in called if w not in MultiTargetWakeWordMatcher.DEFAULT_PREFIXES]
+    rest = [w for w in team.spoken(name).split() if w not in called]
+    said = team.spoken(words).split()
+    if not rest or len(said) != len(rest):
+        return False
+    for heard, want in zip(said, rest):
+        if heard[0] != want[0] or levenshtein_distance(heard, want) > max(len(heard), len(want)) // 2:
+            return False
+    return True
+
+
 def hint_words(config: dict) -> str:
     """Names Whisper should expect: the coordinator name and each assistant's first wake word."""
     stt_cfg = config.get("stt") or {}
@@ -247,8 +263,16 @@ class Roster:
 
 
 # The spoken controls that end a job the team is working on; anything else said
-# to the team meanwhile is added to the job
-JOB_CONTROLS = ("stop", "go to sleep", "new conversation")
+# to the team meanwhile is added to the job ("go to sleep" only quiets it)
+JOB_CONTROLS = ("stop", "never mind", "new conversation")
+# A question may be asked again from the start to take in words that carry it
+# on, but only while nothing has been done yet. Claude Code says when it starts
+# using a tool; for the others this many seconds of work stand in for that.
+# Chosen, not measured.
+RESTART_SECONDS = 3.0
+# Said in front of the next question to someone whose work the user stopped
+STOPPED_NOTE = ("(The user stopped your previous task on purpose before it finished. "
+                "Do not resume or redo it unless this message asks for that.)")
 # Seconds between the soft pulses while the team works on a job (an ordinary
 # turn pulses every system.thinking_cue_every, 3). Chosen, not measured.
 JOB_CUE_SECONDS = 8.0
@@ -462,9 +486,11 @@ def print_banner(config: dict, roster: Roster, default_assistant: str):
               f'{spoken_list(roster.names[m] for m in members)}')
     for note in config.get("team_notes") or []:
         print(f"  {note}")
-    print("\n  Keep talking for 30 s without a name. Talk over a reply to stop it.")
+    print("\n  Keep talking for 30 s without a name. Talk over a reply to quiet it.")
     print("  Pausing mid-sentence is fine: carry on within a few seconds and it joins up.")
-    print('  Say "stop", "go to sleep", "new conversation" or "repeat that".')
+    print("  What you say while someone is working waits its turn; it does not stop the work.")
+    print('  To stop the work: say "stop", press Esc here, or run `mcbeak --interrupt`.')
+    print('  Also: "go to sleep", "never mind", "new conversation", "repeat that".')
     asker = coordinator or "Hey team"
     print(f'  Team: "{asker}, who is on the team?", "{asker}, ask Grok to join", or `mcbeak team` in a terminal.')
     if job_settings(config)["enabled"]:
@@ -488,7 +514,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
 
     # Answers from the first moment, so a host waiting on it sees "starting"
     # while the models load
-    live = {"status": "starting", "roster": None, "recorder": None, "state": None, "tts": None}
+    live = {"status": "starting", "roster": None, "recorder": None, "state": None, "tts": None,
+            "conversation": None, "interrupt": None}
     # The conversation as it happens, for a screen (core/live_feed.py); memory only
     live_feed = LiveFeed()
     if status_port is not None:
@@ -502,6 +529,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
 
         def live_state(since: int):
             roster, recorder, state, voice = live["roster"], live["recorder"], live["state"], live["tts"]
+            talk = live["conversation"]
             doing = live_feed.members()
             members = []
             for key, a in (roster.members.items() if roster else ()):
@@ -530,10 +558,16 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 "speaking": bool(voice and voice.is_playing),
                 "members": members,
                 "groups": [roster.names[k] for k in roster.groups] if roster else [],
+                # Questions waiting their place behind the turn under way
+                "queue": [{"turn": c.id, "target": c.target,
+                           "name": "Team" if c.target == "team" else roster.names.get(c.target, c.target),
+                           "text": c.prompt}
+                          for c in (talk.queued() if talk and roster else []) if c.prompt],
                 "events": live_feed.since(since),
             }
         try:
-            bound = StatusServer(status_port, status_state, live_state).start()
+            bound = StatusServer(status_port, status_state, live_state,
+                                 interrupt=lambda: bool(live["interrupt"] and live["interrupt"]("the Stop button"))).start()
             logger.info(f"Status endpoint on http://127.0.0.1:{bound}/health")
         except OSError as err:
             logger.error(f"Status port {status_port} could not be opened ({err}); listening without it")
@@ -601,6 +635,29 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 logger.warning(f"Voice {adapter.voice_file} for {adapter.name} failed to load: {err}")
     load_voices(dispatcher.members())
     conversation = Conversation(state_mgr, tts, dispatcher, feed=live_feed)
+    live["conversation"] = conversation
+
+    def interrupt_all(how: str) -> bool:
+        """Stop whoever is working and drop the questions waiting: the Escape
+        key, the page's Stop button and `mcbeak --interrupt` all come here."""
+        stopped = conversation.interrupt()
+        if stopped:
+            logger.info(f"Interrupted by {how}")
+            show_note(f"stopped by {how}")
+            live_feed.emit("stopped", how=how)
+        return stopped
+    live["interrupt"] = interrupt_all
+    # Members whose work was stopped on purpose and who have not been asked anything since
+    stopped_members = set()
+
+    def stop_note(member: str) -> str:
+        """STOPPED_NOTE once for a member whose work the user stopped, else ""."""
+        for stopped in conversation.take_stopped():
+            stopped_members.update(roster.answering(stopped) if roster.is_group(stopped) else [stopped])
+        if member in stopped_members:
+            stopped_members.discard(member)
+            return STOPPED_NOTE + "\n\n"
+        return ""
     # tmux treats "." and ":" as target separators, so the session name is letters, digits and dashes
     tmux = TmuxBridge(session_name=re.sub(r"[^a-z0-9]+", "-", app_name(config).lower()).strip("-") or "voice-cockpit")
     # A question about the team itself waiting for a spoken yes: (asked at, action, name, kind)
@@ -907,7 +964,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 logger.info(f"Ignoring clipped remainder: {prompt!r}")
                 prompt = ""
 
-            if job is not None and Conversation.control_command(prompt) not in JOB_CONTROLS:
+            if job is not None and Conversation.control_command(prompt) not in JOB_CONTROLS + ("go to sleep",):
                 # Said to the team while it works on a job: it goes on the board,
                 # where members who have not started yet and the lead will see it
                 skipping = job_skip_request(prompt, None if roster.is_group(target) else target)
@@ -942,8 +999,15 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             if system_cfg.get("sound_cues", True) and not state_mgr.busy and not tts.is_playing:
                 tts.play_sound_cue("chime")
 
+            if prompt and not roster.is_group(target) and rest_of_name(display_names.get(target, ""), prompt,
+                                                                      (roster.members.get(target) or {}).get("wake_words")):
+                # "Claude Code" heard as "Claude, coat": the name, not a question
+                logger.info(f"{target}: {prompt!r} taken as the rest of its name")
+                prompt = ""
+
             name_only = False
-            if not prompt and reply_to_name and not use_tmux and not held.pending(target):
+            working = conversation.busy_with() is not None or bool(conversation.queued())
+            if not prompt and reply_to_name and not use_tmux and not held.pending(target) and not working:
                 # A name on its own is passed on as a greeting, so whoever was
                 # called answers. A question that follows within a few seconds
                 # joins it below, as words after any pause do. (A canned spoken
@@ -952,8 +1016,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 logger.info(f"{target} called by name alone; passed on as {prompt!r}")
 
             if not prompt:
-                conversation.cancel()
-                show_note(f"{shown_name} is listening")
+                # A name alone never stops work under way; it only turns the attention
+                show_note(f"{shown_name} is listening" + (" (work under way carries on)" if working else ""))
                 live_feed.emit("wake", target=target, name=shown_name)
                 logger.info(f"{target} listening (30s follow-up window, no spoken ack)")
                 report_if_unheard(target, shown_name)
@@ -982,31 +1046,52 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                     approving = actions
                     logger.info(f"Approved by voice ({target}): {actions}")
 
-            # Words that carry on the last question join it: said while the assistant
-            # was still working, or within a few seconds of the last word and before
-            # the reply had been spoken in full (a pause, not a new question)
             span = recorder.last_speech_span or (None, None)
-            earlier, how = None, ""
-            if not use_tmux and not approving:
-                earlier, how = conversation.unanswered(target), "added while it was thinking"
-                if not earlier:
-                    earlier = conversation.continuation_of(target, span[0], continuation_s)
-                    how = "carried on after a pause"
             tone = ""
             if tone_future is not None:
                 try:
                     tone = tone_future.result(timeout=2.0) or ""
                 except Exception as err:
                     logger.warning(f"Tone check skipped: {err}")
-            if earlier:
-                prompt = f"{earlier} {prompt}"
+            # Words for someone whose question is still waiting its place join that
+            # question, so several things said while work is under way arrive as one
+            if not use_tmux and not approving and not name_only:
+                joined = conversation.add_to_waiting(target, prompt, span[1])
+                if joined is not None:
+                    logger.info(f"Added to the question waiting for {target}")
+                    show_you(shown_name, prompt, "added to the waiting question")
+                    live_feed.emit("ask", turn=joined.id, target=target, name=shown_name, text=prompt,
+                                   how="added to the waiting question",
+                                   members=roster.answering(target) if roster.is_group(target) else [target])
+                    return
+            # Words that carry on the last question join it: they began within a few
+            # seconds of its last word and before the reply had been spoken in full (a
+            # pause, not a new question). The question is then asked again whole.
+            earlier, how = None, ""
+            if not use_tmux and not approving:
+                earlier = conversation.continuation_of(target, span[0], continuation_s)
+                if earlier is not None and not conversation.may_restart(earlier, RESTART_SECONDS):
+                    # It is already running a command or reading files: that work
+                    # is not thrown away for more words; they are asked next
+                    logger.info(f"{target} is already at work on the last question; the rest waits its turn")
+                    earlier = None
+            if earlier is not None and earlier.prompt:
+                prompt = f"{earlier.prompt} {prompt}"
+                how = "carried on after a pause"
                 logger.info(f"Joining with the previous question for {target} ({how})")
                 name_only = False
-                show_asked(", ".join(x for x in (how, tone) if x))
             elif not name_only:
-                show_asked(tone)
+                ahead = conversation.busy_with()
+                if ahead is not None or conversation.queued():
+                    # Nothing said stops work under way; this waits its place
+                    how = "waits its turn"
+                    logger.info(f"Queued for {target}: a turn is under way")
+            context.joinable = not approving
+            if not name_only:
+                show_asked(", ".join(x for x in (how, tone) if x))
 
             def execute_turn(context):
+                prompt = context.prompt   # with anything added while it waited
                 if name_only:
                     # More words right after the name are the question itself:
                     # leave this turn unsent and let them arrive as one question
@@ -1067,7 +1152,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                             live_feed.thinking(context.id, member)
                             asked_at = time.monotonic()
                             result = dispatcher.dispatch(
-                                member, full, context=context,
+                                member, stop_note(member) + full, context=context,
                                 on_text=lambda piece: live_feed.typing(context.id, member, piece or ""))
                             context.note_answer(member)
                             if not context.cancelled.is_set():
@@ -1126,7 +1211,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                                 if piece is None:
                                     feed.mute()
                                     return
-                                if feed.add(piece) and "speech" not in live and not context.cancelled.is_set():
+                                if feed.add(piece) and "speech" not in live and not context.cancelled.is_set() \
+                                        and not context.hushed.is_set():
                                     stop_cue()
                                     logger.info(f"Speaking ({target}) as the reply arrives")
                                     live["speech"] = threading.Thread(
@@ -1135,7 +1221,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                                         kwargs={"who": target})
                                     live["speech"].start()
                         response, voice_file, speaker_id = dispatcher.dispatch(
-                            target, full_prompt, context=context, on_text=on_text if streams else None)
+                            target, stop_note(target) + full_prompt, context=context,
+                            on_text=on_text if streams else None)
                         context.note_answer(target)
                         live_feed.ready(context.id, target, response)
                         stop_cue()
@@ -1167,7 +1254,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 finally:
                     stop_cue()
 
-            conversation.submit(context, execute_turn, target=target, prompt=prompt, spoken_until=span[1])
+            conversation.submit(context, execute_turn, target=target, prompt=prompt, spoken_until=span[1],
+                                replaces=earlier)
 
         except Exception as err:
             logger.error(f"Error handling voice utterance: {err}", exc_info=True)
@@ -1209,9 +1297,19 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
     live["recorder"], live["status"] = recorder, "ok"
     print_banner(config, roster, system_cfg.get("default_assistant", "claude"))
 
+    from core import control, escape_key
+    remote = control.ControlSocket({"interrupt": lambda: "stopped" if interrupt_all("mcbeak --interrupt") else "idle"})
+    try:
+        remote.start()
+    except OSError as err:
+        logger.warning(f"`mcbeak --interrupt` will not reach this copy ({err})")
+    restore_terminal = escape_key.watch(lambda: interrupt_all("the Escape key"))
+
     # Handle Ctrl+C cleanly
     def sig_handler(sig, frame):
         print(f"\nShutting down {app_name(config)}...")
+        restore_terminal()
+        remote.stop()
         conversation.close()
         recorder.stop()
         tts.stop()
@@ -1250,6 +1348,16 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             if engine is not None:
                 engine.hint_words, engine.lead_in = hint_words(fresh) or None, whisper_lead_in(fresh) or None
         load_voices(dispatcher.adapters[k] for k in added)
+        revoiced = [k for k in dispatcher.revoiced if k in dispatcher.adapters]
+        load_voices(dispatcher.adapters[k] for k in revoiced)
+        for key in revoiced:
+            adapter = dispatcher.adapters[key]
+            logger.info(f"{key} now speaks as {adapter.voice_file} #{adapter.voice_speaker}")
+            show_note(f"{display_names[key]} now speaks as {adapter.voice_file}")
+            if not state_mgr.busy and not tts.is_playing:
+                # Heard at once, in the new voice, without touching its conversation
+                conversation.submit(TurnContext(), lambda ctx, a=adapter: conversation.speak(
+                    "This is my voice now.", a.voice_file, a.voice_speaker, ctx))
         joined = [k for k in added if k not in before]
         left = [before[k] for k in removed]
         if not joined and not left:
@@ -1424,12 +1532,13 @@ def mic_check(config: dict) -> int:
 
 
 def test_voices(config: dict):
-    """Test and preview the voices for all 5 assistants."""
+    """Say a line in each team member's voice."""
     assistants = config.get("assistants", {})
     tts_cfg = config.get("tts", {})
     tts = TTSEngine(
         models_dir=tts_cfg.get("models_dir", "models/piper"),
         playback_speed=float(tts_cfg.get("playback_speed", 1.0)),
+        extra_model_dirs=tts_cfg.get("extra_model_dirs") or [],
     )
 
     print("\n🔊 Testing Audio Voices for all assistants...\n")
@@ -1473,6 +1582,12 @@ def team_command(argv) -> int:
     add.add_argument("--host", help="ollama: where Ollama runs (default http://127.0.0.1:11434)")
     remove = actions.add_parser("remove", help="Take a member off the team")
     remove.add_argument("name")
+    voice = actions.add_parser("voice", help="Give a member a voice, e.g. `mcbeak team voice Claude kokoro:af_heart`; "
+                                             "`mcbeak team voice` lists the voices installed here")
+    voice.add_argument("name", nargs="?", help="The member")
+    voice.add_argument("voice", nargs="?", help='The voice, or "auto" for one nobody else on the team has')
+    voice.add_argument("--speaker", type=int, help="For a Piper voice with several speakers: which one")
+    voice.add_argument("--play", action="store_true", help="Say a line in the voice through the speakers")
     group = actions.add_parser("group", help='Part of the team under one name, e.g. `mcbeak team group reviewers Ada Grok` '
                                              'for "Hey reviewers ..."; no members deletes the group')
     group.add_argument("name", help="What you will call the group out loud")
@@ -1514,6 +1629,40 @@ def team_command(argv) -> int:
         if args.action == "remove":
             member = team.remove_member(raw, args.name, path=path)
             print(f"{member['name']} is off the team. Team file: {path}")
+            return 0
+        if args.action == "voice":
+            from core import voices
+            if not args.name:
+                by_group = {}
+                for v in voices.available(raw):
+                    by_group.setdefault(v["group"], []).append(
+                        v["id"] + (f" (speakers 0 to {v['speakers'] - 1})" if v["speakers"] > 1 else ""))
+                for heading, names in by_group.items():
+                    print(f"{heading}:\n  " + "\n  ".join(names))
+                print("\nmcbeak team voice NAME VOICE gives a member one; add --play to hear it.")
+                return 0
+            if not args.voice:
+                entries = list(team.apply(load_config(args.config), path=path)["assistants"].values())
+                entry = team.find(entries, args.name)
+                if entry is None:
+                    raise team.TeamError(f"There is no team member called {args.name}. On the team: "
+                                         f"{', '.join(e.get('name', '?') for e in entries)}.")
+                print(f'{entry["name"]} speaks as {entry["voice"]}'
+                      + (f' #{entry["voice_speaker"]}' if entry.get("voice_speaker") else "") + ".")
+                return 0
+            auto = args.voice.lower() in ("auto", "automatic", "default")
+            entry = team.set_member(raw, args.name, path=path, voice=None if auto else args.voice,
+                                    voice_speaker=None if auto or args.speaker is None else args.speaker)
+            shown = entry["voice"] + (f' #{entry["voice_speaker"]}' if entry.get("voice_speaker") else "")
+            print(f'{entry["name"]} now speaks as {shown}. A copy that is listening picks this up by itself.')
+            if args.play:
+                audio_or_exit(raw, microphone=False)
+                tts_cfg = raw.get("tts") or {}
+                TTSEngine(models_dir=tts_cfg.get("models_dir", "models/piper"),
+                          playback_speed=float(tts_cfg.get("playback_speed", 1.0)),
+                          extra_model_dirs=tts_cfg.get("extra_model_dirs") or []).speak(
+                    f"Hello, this is {entry['name']}. This is how I sound when I answer.",
+                    voice_file=entry["voice"], speaker_id=int(entry.get("voice_speaker") or 0))
             return 0
         if args.action == "group":
             made = team.set_group(raw, args.name, args.members, path=path)
@@ -1629,6 +1778,8 @@ def main():
     parser.add_argument("--tmux", action="store_true", help="Launch 5-pane Tmux Cockpit and voice daemon")
     parser.add_argument("--replace", action="store_true", help="Stop the copy already listening, then start listening")
     parser.add_argument("--stop", action="store_true", help="Stop the copy that is listening")
+    parser.add_argument("--interrupt", action="store_true",
+                        help="Stop whoever is working in the copy that is listening (what Esc does in its terminal)")
     parser.add_argument("--test-voice", action="store_true", help="Preview voices for all assistants")
     parser.add_argument("--mic-check", action="store_true",
                         help="Measure room noise, the echo of a reply at the microphone, and your voice")
@@ -1680,6 +1831,15 @@ def main():
         sys.exit(doctor(config))
     if args.stop:
         sys.exit(stop_listener(config))
+    if args.interrupt:
+        from core import control
+        answer = control.send("interrupt")
+        if answer is None:
+            running = bool(other_copies())
+            sys.exit(f"{app_name(config)} is listening but was started before it could be interrupted this way; "
+                     "restart it with mcbeak --replace." if running else f"{app_name(config)} is not running.")
+        print("Stopped." if answer == "stopped" else "Nobody was working.")
+        sys.exit(0)
     if args.mic_check:
         audio_or_exit(config)
         sys.exit(mic_check(config))

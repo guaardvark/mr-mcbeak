@@ -62,6 +62,8 @@ MEMBER_KEYS = ("name", "kind", "folder", "workspace", "model", "permissions", "r
                "api_url", "use_rag", "history_messages", "confirm_first", "cli_cmd", "keep_alive")
 # Member settings that are text when set
 _TEXT_KEYS = ("kind", "folder", "workspace", "model", "permissions", "role", "voice", "host", "api_url", "cli_cmd")
+# Settings that change how a member sounds and nothing about how it works
+VOICE_KEYS = ("voice", "voice_speaker")
 
 # Voices handed out to members that do not name one. The first ten were heard
 # clearly by Whisper when measured (64-65 of 67 words); the rest are unmeasured.
@@ -280,6 +282,19 @@ def resolve_groups(groups: Dict[str, List[str]], team: Dict[str, dict], config: 
     return out
 
 
+def check_voices(members: List[dict], config: dict, root: Optional[Path] = None):
+    """Refuse a voice a member names that is not installed on this machine."""
+    from core import voices
+    for member in members:
+        if member.get("voice") is None and member.get("voice_speaker") is None:
+            continue
+        if member.get("voice") is None:
+            raise TeamError(f"{member.get('name')}: voice_speaker needs a voice to go with it.")
+        reason = voices.problem(member["voice"], member.get("voice_speaker"), config, root)
+        if reason:
+            raise TeamError(f"{member.get('name')}: {reason}.")
+
+
 def install_hint(kind) -> str:
     """ " (install: Grok Build, https://...)" for a kind with a program, else ""."""
     docs = KIND_DOCS.get(str(kind or ""))
@@ -396,9 +411,33 @@ def add_member(config: dict, name: str, kind: Optional[str] = None, path: Option
         raise TeamError(f"{name} needs the {program} command, which is not installed on this machine. "
                         f"Install it{install_hint(kind)}, sign in, then add the member again.")
     members.append(member)
+    check_voices([member], config, root)
     resolved = resolve(members, config, root)   # validates the whole team
     write_team(members, path)
     return list(resolved.values())[-1]
+
+
+def set_member(config: dict, name: str, path: Optional[Path] = None, root: Optional[Path] = None,
+               **settings) -> dict:
+    """Change settings of one member in the team file (creating the file from
+    the current team first). A setting given as None goes back to its default.
+    Returns the member's resolved entry."""
+    members = [dict(m) for m in current_members(config, path)]
+    member = find(members, name)
+    if member is None:
+        names = ", ".join(m.get("name", "?") for m in members) or "nobody"
+        raise TeamError(f"There is no team member called {name}. On the team: {names}.")
+    for key, value in settings.items():
+        if key not in MEMBER_KEYS or key in ("name", "kind"):
+            raise TeamError(f"{key} cannot be changed this way.")
+        if value is None:
+            member.pop(key, None)
+        else:
+            member[key] = value
+    check_voices([member], config, root)
+    resolved = resolve(members, config, root)   # validates the whole team
+    write_team(members, path)
+    return list(resolved.values())[members.index(member)]
 
 
 def remove_member(config: dict, name: str, path: Optional[Path] = None) -> dict:
@@ -475,6 +514,7 @@ def replace_team(config: dict, members: List[dict], groups: Optional[Dict[str, L
                                 f"Install it{install_hint(kind)}, sign in, then add the member again.")
         clean.append({k: member[k] for k in ("name", "kind") if k in member}
                      | {k: v for k, v in member.items() if k not in ("name", "kind")})
+    check_voices(clean, config, root)
     resolved = resolve(clean, config, root)   # validates the whole team
     if all(missing_program(entry) for entry in resolved.values()):
         raise TeamError("Nobody on that team can run on this machine.")
