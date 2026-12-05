@@ -13,6 +13,8 @@ system:
   thinking_cue: true               # Soft pulse while an assistant is working (needs sound_cues)
   thinking_cue_every: 3            # Seconds between pulses; the first comes after half of this
   speak_early: true                # Claude: speak the first sentence while the rest is still being written
+  spoken_sentences: 3              # How many sentences of a reply are read out (the whole reply is shown on
+                                   # screen); 0 reads all of it. "Stop" or talking over it cuts it short.
   shared_transcript_turns: 6       # How many recent turns of the others each assistant is shown
   remember_conversations: true     # Each assistant carries on its last conversation after a restart (only the
                                    # CLI's conversation id is saved, in ~/.local/state/mcbeak/sessions.json)
@@ -86,7 +88,8 @@ tts:
 #   permissions: readonly | full   readonly (default) = the CLI may read and answer, not edit or run
 #   model:       CLI model override (Claude: e.g. claude-haiku-5-5 for cheaper, faster spoken turns)
 #   workspace:   directory the CLI runs in (default: where Mr. McBeak was launched)
-#   timeout_seconds: per-turn limit (default 120)
+#   timeout_seconds: how long a turn may go without any output before it is stopped (default 120;
+#                    work that keeps reporting is never cut off)
 assistants:
   claude:
     name: "Claude Code"

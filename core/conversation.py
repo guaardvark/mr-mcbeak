@@ -7,9 +7,11 @@ from core.turn_context import TurnContext
 
 class Conversation:
     """Turns run one at a time, in the order they were asked. A question asked
-    while another is being worked on waits its place; nothing said stops work
-    under way except an explicit interrupt ("stop", the Escape key, a Stop
-    button), which also drops the questions that were waiting."""
+    while another is being worked on reaches it at once when its assistant can
+    take more words mid-turn, and otherwise waits its place. Nothing said stops
+    work under way except an explicit interrupt ("stop", the Escape key, a Stop
+    button); what was said while it worked is still asked next, and "never
+    mind" takes it back."""
 
     def __init__(self, state, tts, dispatcher, feed=None):
         self.state, self.tts, self.dispatcher = state, tts, dispatcher
@@ -49,22 +51,27 @@ class Conversation:
             self.feed.emit("interrupted")
         return True
 
-    def interrupt(self) -> bool:
-        """Stop the turn under way and drop the ones waiting. True when there
-        was anything to stop."""
+    def interrupt(self, drop_waiting: bool = False) -> bool:
+        """Stop the turn under way. The questions waiting behind it are kept
+        and asked next, unless `drop_waiting` (a new conversation, closing).
+        True when there was anything to stop."""
         with self.lock:
-            dropped = list(self.waiting)
+            dropped = list(self.waiting) if drop_waiting else []
             for context in dropped:
                 context.cancel()
-            self.waiting.clear()
+                self.waiting.remove(context)
             stopped = self._stop_running()
             if not stopped:
                 self.tts.stop()
-            self.state.finish_turn()
+            if self.waiting:
+                self._settle()
+            else:
+                self.state.finish_turn()
             return stopped or bool(dropped)
 
-    # close() and older callers
-    cancel = interrupt
+    def cancel(self) -> bool:
+        """Stop everything, waiting questions included (close() and older callers)."""
+        return self.interrupt(drop_waiting=True)
 
     def withdraw_last(self) -> bool:
         """Take back the newest question: the last one waiting, or, with none
@@ -296,7 +303,7 @@ class Conversation:
             self.tts.stop()
             self.state.reset_to_passive()
         elif command == "new conversation":
-            self.interrupt()
+            self.interrupt(drop_waiting=True)
             self.state.conversation_history.clear()
             # Reset after any cancelled backend finishes, before the next turn.
             def reset():

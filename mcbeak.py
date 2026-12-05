@@ -671,6 +671,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
     held = approval.HeldActions()
     # Start speaking a reply's first sentence while the rest is still being written
     speak_early = bool(system_cfg.get("speak_early", True))
+    # How many sentences of a reply are read out; 0 reads all of it
+    spoken_sentences = max(0, int(system_cfg.get("spoken_sentences", 3)))
     # Tone of voice from the audio, read alongside transcription (core/emotion.py)
     emotion_cfg = config.get("emotion") or {}
     tone_detector, tone_pool = None, None
@@ -697,7 +699,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         if context and context.cancelled.is_set():
             return
         show_live_reply(member, reply, context)
-        spoken = extract_speakable_text(reply)
+        spoken = extract_speakable_text(reply, spoken_sentences)
         if announce:
             spoken = with_lead_in(display_names.get(member, member), spoken, next(announced))
         logger.info(f"Speaking ({member}): {spoken!r}")
@@ -1064,6 +1066,20 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                                    how="added to the waiting question",
                                    members=roster.answering(target) if roster.is_group(target) else [target])
                     return
+                # Words for someone already at work on a question go straight to it
+                # when it can take them mid-turn (Claude's kept process): it reads
+                # them at its next step instead of after the whole task
+                ahead = conversation.busy_with()
+                adapter = dispatcher.adapters.get(target)
+                if ahead is not None and ahead.target == target and not conversation.queued() \
+                        and not ahead.cancelled.is_set() and hasattr(adapter, "add_to_turn") \
+                        and adapter.add_to_turn(prompt):
+                    ahead.prompt = f"{ahead.prompt} {prompt}"
+                    logger.info(f"Added to the work under way for {target}")
+                    show_you(shown_name, prompt, "added to the work under way")
+                    live_feed.emit("ask", turn=ahead.id, target=target, name=shown_name, text=prompt,
+                                   how="added to the work under way", members=[target])
+                    return
             # Words that carry on the last question join it: they began within a few
             # seconds of its last word and before the reply had been spoken in full (a
             # pause, not a new question). The question is then asked again whole.
@@ -1204,7 +1220,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                                 cut = ", interrupted" if context.cancelled.is_set() else ""
                                 logger.info(f"Spoke ({target}) as the reply arrived{cut}: {feed.delivered!r}")
                         if speak_early and streams:
-                            feed = SentenceFeed(max_sentences=3)
+                            feed = SentenceFeed(max_sentences=spoken_sentences)
 
                             def on_text(piece):
                                 live_feed.typing(context.id, target, piece or "")

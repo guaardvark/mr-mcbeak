@@ -37,6 +37,12 @@ CONFIRM_FIRST = [
 ]
 
 
+# How long a turn may be quiet while one of Claude's tools is running. Claude
+# Code's own Bash limit is 10 minutes; a subagent can work longer. Chosen, not
+# measured.
+TOOL_QUIET_SECONDS = 1800
+
+
 class ClaudeAdapter(BaseAdapter):
     """
     Adapter for Anthropic's Claude Code CLI.
@@ -63,6 +69,10 @@ class ClaudeAdapter(BaseAdapter):
         self._warm = False
         self._live = None            # {"proc", "lines", "stderr", "cwd"} of the kept process
         self._live_lock = threading.RLock()
+        # The kept-process turn under way: {"live", "pending"}, pending being the
+        # words added mid-turn that Claude has not taken in yet
+        self._turn = None
+        self._turn_lock = threading.Lock()
 
     # -- the process kept alive between turns ---------------------------------
     def warm(self):
@@ -93,8 +103,10 @@ class ClaudeAdapter(BaseAdapter):
             if live and live["proc"].poll() is None and live["cwd"] == working_dir:
                 return live
             self.close()
+            # --replay-user-messages: each message written in is echoed back when
+            # Claude takes it in, which tells add_to_turn() words from a new turn
             cmd = [self.cli_binary, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                   "--verbose", "--include-partial-messages", *self._turn_flags([])]
+                   "--verbose", "--include-partial-messages", "--replay-user-messages", *self._turn_flags([])]
             try:
                 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         text=True, cwd=working_dir, start_new_session=True, env=child_env(), bufsize=1)
@@ -110,6 +122,42 @@ class ClaudeAdapter(BaseAdapter):
             self._live = live
             return live
 
+    @staticmethod
+    def _write(live, text: str):
+        live["proc"].stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n")
+        live["proc"].stdin.flush()
+
+    def add_to_turn(self, words: str) -> bool:
+        """Give Claude more words while it works. Claude Code takes them in at
+        its next step, or answers them right after the reply it is writing; the
+        turn under way ends only once they are answered. False when no turn is
+        under way in the kept process (the words then wait their turn)."""
+        with self._turn_lock:
+            turn = self._turn
+            if not words or turn is None or turn["live"]["proc"].poll() is not None:
+                return False
+            try:
+                self._write(turn["live"], words)
+            except (OSError, ValueError):
+                return False
+            turn["pending"].append(words)
+        logger.info(f"[{self.name}] Added to the turn under way")
+        return True
+
+    @staticmethod
+    def _echoed(line: str):
+        """The text of a message Claude took in, from its --replay-user-messages
+        echo, or None."""
+        if '"type":"user"' not in line[:40] or '"tool_result"' in line:
+            return None
+        try:
+            content = (json.loads(line).get("message") or {}).get("content")
+        except ValueError:
+            return None
+        if isinstance(content, list):
+            content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+        return content if isinstance(content, str) else None
+
     def _execute_live(self, live, prompt: str, context=None, on_text=None) -> Optional[str]:
         """One turn through the kept process. Returns the final result event as
         a JSON line, "" when cancelled, or None when the process could not take
@@ -123,23 +171,38 @@ class ClaudeAdapter(BaseAdapter):
             except queue.Empty:
                 break
         try:
-            live["proc"].stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}) + "\n")
-            live["proc"].stdin.flush()
+            with self._turn_lock:
+                self._write(live, prompt)
+                self._turn = {"live": live, "pending": []}
         except (OSError, ValueError):
             return self._live_died(live)
+        try:
+            return self._read_turn(live, context, on_text)
+        finally:
+            with self._turn_lock:
+                self._turn = None
+
+    def _read_turn(self, live, context, on_text) -> Optional[str]:
+        lines = live["lines"]
         logger.info(f"[{self.name}] Asked through the kept process (cwd={live['cwd']})")
         handle = self._stream_handler(on_text) if on_text else None
-        deadline = time.monotonic() + self.timeout
+        # The limit counts quiet time, not the whole turn: work that keeps
+        # reporting is never cut off, and while a tool runs (a build, a test, a
+        # subagent) it may be quiet for TOOL_QUIET_SECONDS
+        open_tools = set()
+        answered = []   # replies given before the last, when words were added as it finished
+        last_heard = time.monotonic()
         while True:
             cancelled = context and context.cancelled.is_set()
-            if cancelled or time.monotonic() >= deadline:
+            quiet = max(self.timeout, TOOL_QUIET_SECONDS) if open_tools else self.timeout
+            if cancelled or time.monotonic() - last_heard >= quiet:
                 # The only sure way to stop a turn; the next one resumes the session
                 self.close()
                 self._start_live_soon()
                 if cancelled:
                     return ""
-                logger.error(f"[{self.name}] No answer within {self.timeout}s")
-                self.last_error = f"no answer within {self.timeout} seconds"
+                logger.error(f"[{self.name}] Nothing heard from it for {quiet}s")
+                self.last_error = f"no output for {quiet} seconds"
                 return json.dumps({"result": f"Sorry, {self.name} took too long to respond."})
             try:
                 line = lines.get(timeout=0.1)
@@ -147,6 +210,13 @@ class ClaudeAdapter(BaseAdapter):
                 continue
             if line is None:
                 return self._live_died(live)
+            last_heard = time.monotonic()
+            echoed = self._echoed(line)
+            if echoed is not None:
+                with self._turn_lock:
+                    if self._turn and echoed in self._turn["pending"]:
+                        self._turn["pending"].remove(echoed)
+            self._track_tools(line, open_tools)
             self._note_work(line, context)
             if handle:
                 try:
@@ -159,9 +229,44 @@ class ClaudeAdapter(BaseAdapter):
                 except ValueError:
                     continue
                 if event.get("type") == "result":
+                    with self._turn_lock:
+                        unanswered = bool(self._turn and self._turn["pending"])
+                        if not unanswered:
+                            self._turn = None   # from here on, more words wait their turn
+                    if unanswered:
+                        # Words added as it finished: Claude answers them next, in this turn
+                        logger.info(f"[{self.name}] Answering what was added while it finished")
+                        answered.append(str(event.get("result") or ""))
+                        if on_text:
+                            on_text("\n\n")
+                        continue
                     if event.get("is_error"):
                         self.last_error = str(event.get("result") or event.get("subtype") or "error")[:200]
+                    if answered:
+                        event["result"] = "\n\n".join(answered + [str(event.get("result") or "")])
+                        return json.dumps(event)
                     return line
+
+    @staticmethod
+    def _track_tools(line: str, open_tools: set):
+        """Keep `open_tools` to the ids of tool calls started and not yet answered."""
+        if '"tool_use"' not in line and '"tool_result"' not in line:
+            return
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return
+        blocks = []
+        if event.get("type") == "stream_event":
+            blocks = [(event.get("event") or {}).get("content_block") or {}]
+        elif event.get("type") in ("assistant", "user"):
+            content = (event.get("message") or {}).get("content")
+            blocks = content if isinstance(content, list) else []
+        for block in blocks:
+            if block.get("type") == "tool_use" and block.get("id"):
+                open_tools.add(block["id"])
+            elif block.get("type") == "tool_result":
+                open_tools.discard(block.get("tool_use_id"))
 
     @staticmethod
     def _note_work(line: str, context):

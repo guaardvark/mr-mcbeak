@@ -236,6 +236,7 @@ class BaseAdapter(ABC):
         reader.start()
         err_reader.start()
         collected = []
+        # The limit counts quiet time: an assistant that keeps reporting work is not cut off
         deadline = time.monotonic() + self.timeout
 
         def stop_process():
@@ -247,8 +248,8 @@ class BaseAdapter(ABC):
                 return ""
             if time.monotonic() >= deadline:
                 stop_process()
-                logger.error(f"[{self.name}] Command timed out after {self.timeout}s")
-                self.last_error = f"no answer within {self.timeout} seconds"
+                logger.error(f"[{self.name}] Nothing heard from it for {self.timeout}s")
+                self.last_error = f"no output for {self.timeout} seconds"
                 return f"Sorry, {self.name} took too long to respond."
             try:
                 line = lines.get(timeout=0.1)
@@ -256,6 +257,7 @@ class BaseAdapter(ABC):
                 continue
             if line is None:
                 break
+            deadline = time.monotonic() + self.timeout
             collected.append(line)
             try:
                 on_line(line)

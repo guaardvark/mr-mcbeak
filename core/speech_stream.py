@@ -11,9 +11,10 @@ import re
 import threading
 from typing import Iterator, List, Optional
 
-from core.text_sanitizer import _META_PREFIXES, _TRACE_LINE, clean_text_for_tts
+from core.text_sanitizer import _META_PREFIXES, _TRACE_LINE, clean_text_for_tts, speak_paths
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_LIST_MARKER = re.compile(r"\s*(?:\d{1,3}[.)]|[-*\u2022+])\s+")
 # Enough of a line to tell a trace or "Let me ..." line from an answer
 _DECIDE_AT = 40
 
@@ -89,6 +90,11 @@ class SentenceFeed:
                 not any(lower.startswith(p) for p in _META_PREFIXES)
         if not self._keep:
             return
+        if self._used == 0:
+            # "1. " or "- " opening a list item is not a sentence of its own
+            marker = _LIST_MARKER.match(self._line)
+            if marker:
+                self._used = marker.end()
         pending = self._line[self._used:]
         pieces = _SENTENCE_END.split(pending)
         complete = pieces if final else pieces[:-1]
@@ -100,10 +106,10 @@ class SentenceFeed:
             self._used = len(self._line)
 
     def _emit(self, sentence: str):
-        if self._muted or len(self._out) >= self.max_sentences:
+        if self._muted or (self.max_sentences and len(self._out) >= self.max_sentences):
             return
         text = re.sub(r"https?://\S+", "", sentence)
-        text = re.sub(r"/home/\S+", "", text)
+        text = speak_paths(text)
         cleaned = re.sub(r":\.$", ".", clean_text_for_tts(text))
         if cleaned and len(cleaned) > 1 and re.search(r"[A-Za-z0-9]", cleaned):
             self._out.append(cleaned)

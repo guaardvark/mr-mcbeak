@@ -13,6 +13,20 @@ SPOKEN_FORMS = [
 ]
 
 
+# A file path read out whole is noise, and cut out it leaves a broken sentence:
+# say its last part instead ("~/proj/settings/config.yaml:12" -> "config.yaml")
+_PATH = re.compile(r"`?(?:~|\.{1,2})?(?:/[\w.@+\-]+){2,}/?(?::\d+(?::\d+)?)?`?")
+
+
+def speak_paths(text: str) -> str:
+    """Replace each file path with the name at its end."""
+    def short(m):
+        name = m.group(0).strip("`").rstrip("/")
+        name = re.sub(r"(?::\d+)+$", "", name).rsplit("/", 1)[-1]
+        return name.replace("_", " ")
+    return _PATH.sub(short, text or "")
+
+
 def clean_text_for_tts(text: str) -> str:
     """
     Transform raw LLM markdown output into natural spoken text.
@@ -123,11 +137,13 @@ def extract_speakable_text(raw_text: str, max_sentences: int = 3) -> str:
     text = str(raw_text)
     text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
     text = re.sub(r"https?://\S+", "", text)
-    text = re.sub(r"/home/\S+", "", text)
+    text = speak_paths(text)
+    # Fenced code is dropped before the lines are joined, or its fences no longer match
+    text = re.sub(r"```[\s\S]*?(?:```|$)", "\n", text)
 
     kept_lines = []
     for line in text.splitlines():
-        stripped = line.strip()
+        stripped = re.sub(r"^(?:\d{1,3}[.)]|[-*\u2022+])\s+", "", line.strip())
         if not stripped:
             continue
         if _TRACE_LINE.match(stripped):
@@ -140,7 +156,7 @@ def extract_speakable_text(raw_text: str, max_sentences: int = 3) -> str:
     text = " ".join(kept_lines) if kept_lines else text
     text = clean_text_for_tts(text)
     sentences = split_into_sentences(text) or ([text] if text else [])
-    if len(sentences) > max_sentences:
+    if max_sentences and len(sentences) > max_sentences:   # 0: the whole reply
         sentences = sentences[:max_sentences]
     tts_text = " ".join(sentences).strip()
     # Short answers ("4.", "Yes.", "No.") are answers; only text with nothing

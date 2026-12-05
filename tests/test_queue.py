@@ -1,4 +1,4 @@
-"""Questions wait their turn, only an interrupt stops work, and a voice can be chosen."""
+"""Questions wait their turn, only an interrupt stops work (and keeps what waits), and a voice can be chosen."""
 import json
 import tempfile
 import threading
@@ -43,21 +43,35 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(order, ["first", "second and more", "for grok"])
         self.assertFalse(state.busy)
 
-    def test_interrupt_stops_the_work_and_drops_what_waits(self):
+    def test_interrupt_stops_the_work_and_keeps_what_waits(self):
+        talk, state, _ = conversation()
+        ran = []
+        first, second = TurnContext(), TurnContext()
+        talk.submit(first, lambda ctx: (ran.append("first"), ctx.cancelled.wait(3)), target="claude", prompt="work")
+        time.sleep(0.05)
+        talk.submit(second, lambda ctx: ran.append(ctx.prompt), target="claude", prompt="said during the work")
+        self.assertTrue(talk.interrupt())
+        talk.future.result(3)
+        self.assertTrue(first.cancelled.is_set())
+        self.assertFalse(second.cancelled.is_set())
+        self.assertEqual(ran, ["first", "said during the work"])
+        self.assertFalse(state.busy)
+        self.assertEqual(talk.take_stopped(), {"claude"})
+        self.assertEqual(talk.take_stopped(), set())
+        self.assertFalse(talk.interrupt())
+
+    def test_a_new_conversation_drops_what_waits(self):
         talk, state, _ = conversation()
         ran = []
         first, second = TurnContext(), TurnContext()
         talk.submit(first, lambda ctx: (ran.append("first"), ctx.cancelled.wait(3)), target="claude", prompt="work")
         time.sleep(0.05)
         talk.submit(second, lambda ctx: ran.append("second"), target="claude", prompt="waiting")
-        self.assertTrue(talk.interrupt())
+        self.assertTrue(talk.interrupt(drop_waiting=True))
         talk.executor.submit(lambda: None).result(3)
         self.assertTrue(first.cancelled.is_set() and second.cancelled.is_set())
         self.assertEqual(ran, ["first"])
         self.assertFalse(state.busy)
-        self.assertEqual(talk.take_stopped(), {"claude"})
-        self.assertEqual(talk.take_stopped(), set())
-        self.assertFalse(talk.interrupt())
 
     def test_talking_over_a_reply_quiets_it_and_keeps_the_work(self):
         talk, state, voice = conversation()
