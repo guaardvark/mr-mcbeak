@@ -26,7 +26,10 @@ BSD or Apache-2.0. Three are GPL-3.0-or-later: `piper-tts` (1.3 and later),
 `phonemizer`, and the eSpeak NG library bundled by `espeakng-loader`. They are
 used as installed packages and are not part of this repository; anyone who
 redistributes a bundle that includes them takes on the GPL's terms for that
-bundle. `certifi` and `tqdm` are MPL-2.0.
+bundle. `certifi` is MPL-2.0 and `tqdm` MPL-2.0 and MIT. `typing_extensions` is
+PSF-2.0, `cffi` MIT-0, and numpy declares BSD-3-Clause AND 0BSD AND MIT AND
+Zlib AND CC0-1.0 for the parts it bundles. `requirements.txt` pins every package;
+`requirements.in` lists the ones the code imports.
 
 ## Names
 

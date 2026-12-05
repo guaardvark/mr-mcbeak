@@ -8,8 +8,22 @@ who is on the team, from one member to as many as you can tell apart by ear.
 
 ## Run
 
+It needs Linux with Python 3.11, 3.12 or 3.13 and its venv module, the
+PortAudio library (microphone and speakers), wget or curl, about 3 GB of disk
+for the models, and the command-line program of each assistant you want on
+the team, installed and signed in (see "The team"). No GPU is needed (see "No
+NVIDIA GPU"). On Debian 12 or Ubuntu 24.04 (on Ubuntu 22.04, whose Python is
+3.10, add `python3.11 python3.11-venv`):
+
 ```
-./setup.sh            # venv, Kokoro and Piper voices, models, ~/.local/bin/mcbeak symlink
+sudo apt install python3 python3-venv libportaudio2 wget git
+git clone https://github.com/guaardvark/mr-mcbeak
+cd mr-mcbeak
+```
+
+```
+./setup.sh            # venv, Whisper models, Kokoro and Piper voices, ~/.local/bin/mcbeak symlink
+mcbeak --doctor       # check audio devices, models, assistant programs and permissions
 mcbeak                # always-on listener (same as mcbeak --listen)
 mcbeak --verbose      # same, with the technical log lines in the terminal too
 mcbeak --replace      # stop the copy already listening and start this one
@@ -22,7 +36,14 @@ mcbeak team           # who is on the team
 mcbeak team add Grok  # add a member; see "The team"
 mcbeak project "plan a 20-second video about a lighthouse"   # the team works on one job; see "Working together"
 mcbeak transcript     # the last session as a who-said-what script; see "Transcripts"
+mcbeak settings       # your settings file and the settings in effect; see "Config"
 ```
+
+`./setup.sh` downloads about 2.6 GB of models once (see "Models") and about
+160 MB of Python packages, and can be run again at any time. When `~/.local/bin` is not on your PATH it says how to add it;
+until then `./run.sh` works in place of `mcbeak`. Without a microphone,
+speakers or PortAudio, the commands that listen or speak say what is missing
+and stop; `team`, `settings`, `transcript`, `--cli` and `--doctor` still work.
 
 The terminal shows the conversation: what you said and to whom, each reply,
 and a dim line for speech it heard without a name. Only one copy listens at a
@@ -36,7 +57,16 @@ includes what was heard and stays on this machine.
 A member is a name plus a kind: `claude`, `codex`, `grok`, `antigravity`,
 `cursor`, `guaardvark` or `ollama`. Until you change it, the team is every
 assistant in `config.yaml` whose program is installed on the machine; one that
-is missing is left out and named when the app starts.
+is missing is left out and named when the app starts, with where to get it.
+Each program comes from its maker and is signed in with your own account:
+`claude` ([Claude Code](https://code.claude.com/docs/en/quickstart)), `codex`
+([Codex CLI](https://github.com/openai/codex)), `grok`
+([Grok Build](https://docs.x.ai/build/overview)), `agy`
+([Antigravity CLI](https://antigravity.google/docs/cli/overview)), `agent`
+([Cursor CLI](https://cursor.com/docs/cli/installation)). A `guaardvark`
+member needs a running [Guaardvark](https://github.com/guaardvark/guaardvark)
+or its `guaardvark` command, and an `ollama` member a running
+[Ollama](https://ollama.com/download).
 
 ```
 mcbeak team                                    # name, kind, model, folder, voice, permissions
@@ -306,8 +336,8 @@ Speech recognition (faster-whisper) and the voices (Kokoro, Piper) run on this m
 What leaves it is what you say to the assistant you name, sent by that
 assistant's own CLI. Everything else is switched off in `core/privacy.py`, which
 Mr. McBeak applies to itself before any library loads and to every CLI it starts:
-ONNX Runtime usage events, Hugging Face pings (the Whisper model is read from
-the local cache; the network is used once, to download it on first run), and
+ONNX Runtime usage events, Hugging Face pings (the Whisper models are read from
+the local cache; the network is used once, when `./setup.sh` downloads them), and
 the CLIs' own usage metrics, crash reports, Grok's analytics and session-trace
 upload, Codex's analytics, feedback and OpenTelemetry export (passed as `-c`
 overrides on every call; traced: with them, a Codex turn contacts only
@@ -334,9 +364,9 @@ assistants:
 `effort` (low to max) and `mcp`: `none` by default for voice turns, `all`, or a
 list of your MCP server names. Loading MCP servers added about 1.5 s and $0.05 to
 every short turn when measured, so add only the ones you want by voice. The `council` section
-lists who answers to "Hey Team". STT model and device are under `stt`; on a
-machine with a free GPU, `small.en` with `device: cuda` and `compute_type:
-float16` is the first thing to try.
+lists who answers to "Hey Team". STT model and device are under `stt`; for a
+machine without an NVIDIA GPU see below. `mcbeak settings` shows where your
+settings file is, what it sets and the settings in effect.
 
 A voice is either a Piper model file (`en_US-libritts-high.onnx` with a
 `voice_speaker` number) or a Kokoro voice (`kokoro:am_michael`). Kokoro sounds
@@ -346,17 +376,49 @@ synthesize on the CPU against 0.17 s. Clear male Kokoro voices: am_michael,
 am_adam, am_echo, am_eric, am_liam, am_onyx, and British bm_george, bm_lewis,
 bm_daniel, bm_fable. `mcbeak --test-voice` plays each assistant's voice.
 
+## No NVIDIA GPU
+
+Everything runs on the CPU; only speech recognition gets slower. On a 4-core
+machine without a GPU, the default large-v3-turbo took 4.8 to 5.2 s to
+transcribe a short spoken command and small.en 1.6 to 1.7 s, with the reply
+starting 2.2 to 2.4 s after the last word. For a CPU-only machine put this in
+`~/.config/mcbeak/settings.yaml` and run `./setup.sh` again to fetch it:
+
+```
+stt:
+  model_size: small.en
+  device: cpu
+```
+
+`stt.name_check_model` is then the same model and is skipped. With the default
+`device: auto` a machine without a usable NVIDIA GPU runs on the CPU by itself
+and the listener warns once that large-v3-turbo is slow there. `device: cuda`
+or `compute_type: float16` on such a machine falls back to the CPU with one
+line naming the setting to change. On a GPU, faster-whisper needs the CUDA 12
+libraries (`libcublas.so.12`); when they are missing it falls back to the CPU
+and says so. Smart Turn, Silero VAD, the tone model and both voice engines
+always run on the CPU.
+
 ## Models
 
-All run on this machine; `./setup.sh` fetches them once, at pinned versions.
+All run on this machine; `./setup.sh` fetches them once, at pinned versions,
+and names each with its size before it downloads. Nothing is downloaded when
+the app runs, except a Whisper model named in your settings after setup ran,
+which is announced with its size first.
 
-| Use | Model | Source | License |
-|---|---|---|---|
-| Speech recognition | Whisper large-v3-turbo, small.en (CTranslate2) | OpenAI; mobiuslabsgmbh and Systran conversions | MIT |
-| End of turn | Smart Turn v3.2 | pipecat-ai/smart-turn-v3 | BSD-2-Clause |
-| Tone of voice (off by default) | emotion2vec+ large (Ma et al., 2024), ONNX export | emotion2vec/emotion2vec_plus_large; Voldorn/emotion2vec-plus-large-onnx | FunASR Model Open Source License 1.1 |
-| Voices | Kokoro v1.0 | hexgrad/Kokoro-82M via kokoro-onnx | Apache-2.0 |
-| Voices | Piper LibriTTS | rhasspy/piper-voices | CC BY 4.0 |
+| Use | Model | Source | Size | License |
+|---|---|---|---|---|
+| Speech recognition | Whisper large-v3-turbo (CTranslate2) | OpenAI; mobiuslabsgmbh conversion on Hugging Face (now dropbox-dash) | 1.6 GB | MIT |
+| Speech recognition | Whisper small.en (CTranslate2) | OpenAI; Systran conversion on Hugging Face | 490 MB | MIT |
+| Speech detection | Silero VAD v6 | snakers4/silero-vad, inside the faster-whisper package | 1.2 MB | MIT |
+| End of turn | Smart Turn v3.2 | pipecat-ai/smart-turn-v3 on Hugging Face | 8.7 MB | BSD-2-Clause |
+| Tone of voice (off by default) | emotion2vec+ large (Ma et al., 2024), ONNX export | emotion2vec/emotion2vec_plus_large; Voldorn/emotion2vec-plus-large-onnx on Hugging Face | 649 MB | FunASR Model Open Source License 1.1 |
+| Voices | Kokoro v1.0 | hexgrad/Kokoro-82M via kokoro-onnx's GitHub release | 326 MB + 28 MB | Apache-2.0 |
+| Voices | Piper LibriTTS | rhasspy/piper-voices v1.0.0 on Hugging Face | 137 MB | CC BY 4.0 |
+
+Whisper models go to the Hugging Face cache (`~/.cache/huggingface/hub`), the
+rest to `models/`. No account or token is needed; Hugging Face's warning about
+unauthenticated requests can be ignored.
 
 ## Tests
 

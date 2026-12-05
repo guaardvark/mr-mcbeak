@@ -3,6 +3,7 @@ Guaardvark System Adapter.
 Invokes local Guaardvark via REST API or CLI (`guaardvark ask "<prompt>"`).
 """
 import json
+import os
 import uuid
 import shutil
 import logging
@@ -51,8 +52,27 @@ class GuaardvarkAdapter(BaseAdapter):
     def reset_session(self):
         self.session_id = uuid.uuid4().hex
 
+    def _api_reachable(self, timeout: float = 0.5) -> bool:
+        """Whether anything accepts a connection at the API's address."""
+        import socket
+        from urllib.parse import urlparse
+        url = urlparse(self.api_url)
+        try:
+            with socket.create_connection((url.hostname or "127.0.0.1", url.port or 80), timeout=timeout):
+                return True
+        except OSError:
+            return False
+
     def unavailable(self):
-        return None  # the API or the CLI may come up later; a failed turn says so
+        # Either way in is enough; the member sits out until one of them is
+        # there, and speaking to it by name tries again
+        if shutil.which(self.cli_binary) or self._api_reachable():
+            return None
+        return self._absent()
+
+    def _absent(self) -> str:
+        return (f"nothing answers at {self.api_url} and the {os.path.basename(self.cli_binary)} command is not "
+                "installed; start Guaardvark (https://github.com/guaardvark/guaardvark) or install its command")
 
     @property
     def abilities(self) -> str:
@@ -98,6 +118,9 @@ class GuaardvarkAdapter(BaseAdapter):
 
         if context and context.cancelled.is_set():
             return ""
+        if not shutil.which(self.cli_binary):
+            self.last_error = self._absent()
+            return f"{self.name} cannot answer: {self.last_error}."
         # Fallback to CLI
         cmd = [self.cli_binary, "--json", "--timeout", "30", "ask", prompt]
         raw = self.run_subprocess(cmd, cwd=cwd, timeout=60, context=context)

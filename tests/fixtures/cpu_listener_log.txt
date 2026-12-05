@@ -1,0 +1,50 @@
+2026-11-23 02:45:54 [INFO] Starting Mr. McBeak...
+2026-11-23 02:45:54 [INFO] Registered assistant adapter: Grok (grok)
+2026-11-23 02:45:54 [INFO] Registered assistant adapter: Guaardvark (guaardvark)
+2026-11-23 02:45:54 [INFO] Loading faster-whisper model 'small.en' (device=cpu, compute=int8)...
+2026-11-23 02:45:55 [INFO] Loaded faster-whisper 'small.en' in 1.18s
+2026-11-23 02:45:55 [INFO] Loading Piper voice model: /tmp/mr-mcbeak/models/piper/en_US-libritts-high.onnx...
+2026-11-23 02:45:55 [INFO] Loaded voice: en_US-libritts-high.onnx
+2026-11-23 02:45:55 [INFO] End-of-turn model loaded (smart-turn-v3.2-cpu.onnx)
+2026-11-23 02:45:55 [INFO] Speech detector loaded (Silero VAD v6)
+2026-11-23 02:45:55 [INFO] Audio recorder started (listening for wake-words)...
+2026-11-23 02:46:09 [INFO] End of turn after a 0.7s pause (sounded finished, p=0.99)
+2026-11-23 02:46:09 [INFO] STT clip: samples=34400 dur=2.15s rms=0.1093 peak=0.8000
+2026-11-23 02:46:09 [INFO] Processing audio with duration 00:02.150
+2026-11-23 02:46:09 [INFO] VAD filter removed 00:00.230 of audio
+2026-11-23 02:46:10 [INFO] turn=45fc3995d7cc stage=transcription elapsed=1.654s
+2026-11-23 02:46:10 [INFO] 🎙️  Heard (1.65s): "Hey Grok, what is the order?"
+2026-11-23 02:46:10 [INFO] Active assistant set to 'grok' (active for 30s).
+2026-11-23 02:46:10 [INFO] 🎯 Matched Target: [GROK] (Similarity: 1.00)
+2026-11-23 02:46:10 [INFO] Dispatching prompt to [Grok]: 'You are speaking out loud in a voice conversation. Answer in...'
+2026-11-23 02:46:10 [INFO] [Grok] Running: /tmp/work/e2e/bin/grok --no-subagents --max-turns 6 --output-format json --deny Write --deny Edit --deny Bash -p (cwd=/tmp/work/e2e)
+2026-11-23 02:46:10 [INFO] turn=45fc3995d7cc stage=backend_response elapsed=1.658s
+2026-11-23 02:46:10 [INFO] Speaking (grok): 'A decorator wraps a function to add behaviour.'
+2026-11-23 02:46:11 [INFO] turn=45fc3995d7cc stage=first_audio elapsed=2.210s
+2026-11-23 02:46:23 [INFO] End of turn after a 0.9s pause (sounded finished, p=0.99)
+2026-11-23 02:46:23 [INFO] STT clip: samples=40000 dur=2.50s rms=0.0989 peak=0.8000
+2026-11-23 02:46:23 [INFO] Processing audio with duration 00:02.500
+2026-11-23 02:46:23 [INFO] VAD filter removed 00:00.292 of audio
+2026-11-23 02:46:25 [INFO] turn=6ca086cde570 stage=transcription elapsed=1.722s
+2026-11-23 02:46:25 [INFO] 🎙️  Heard (1.72s): "Mr. McBeak plays on the team."
+2026-11-23 02:46:25 [INFO] Active assistant set to 'grok' (active for 30s).
+2026-11-23 02:46:25 [INFO] 🎯 Matched Target: [GROK] (Similarity: 1.00)
+2026-11-23 02:46:25 [INFO] Dispatching prompt to [Grok]: 'You are speaking out loud in a voice conversation. Answer in...'
+2026-11-23 02:46:25 [INFO] [Grok] Running: /tmp/work/e2e/bin/grok --no-subagents --max-turns 6 --output-format json --deny Write --deny Edit --deny Bash --resume s1 -p (cwd=/tmp/work/e2e)
+2026-11-23 02:46:25 [INFO] turn=6ca086cde570 stage=backend_response elapsed=1.726s
+2026-11-23 02:46:25 [INFO] Speaking (grok): 'A decorator wraps a function to add behaviour.'
+2026-11-23 02:46:25 [INFO] turn=6ca086cde570 stage=first_audio elapsed=2.431s
+2026-11-23 02:46:36 [INFO] End of turn after a 0.8s pause (sounded finished, p=0.99)
+2026-11-23 02:46:36 [INFO] STT clip: samples=29600 dur=1.85s rms=0.0786 peak=0.8000
+2026-11-23 02:46:36 [INFO] Processing audio with duration 00:01.850
+2026-11-23 02:46:36 [INFO] VAD filter removed 00:00.250 of audio
+2026-11-23 02:46:38 [INFO] turn=aad7b661e80b stage=transcription elapsed=1.582s
+2026-11-23 02:46:38 [INFO] 🎙️  Heard (1.58s): "Hey team, everybody ready?"
+2026-11-23 02:46:38 [INFO] Active assistant set to 'team' (active for 30s).
+2026-11-23 02:46:38 [INFO] 🎯 Matched Target: [TEAM] (Similarity: 1.00)
+2026-11-23 02:46:38 [INFO] Dispatching prompt to [Grok]: 'You are Grok, one voice in a spoken group conversation with ...'
+2026-11-23 02:46:38 [INFO] [Grok] Running: /tmp/work/e2e/bin/grok --no-subagents --max-turns 6 --output-format json --deny Write --deny Edit --deny Bash --resume s1 -p (cwd=/tmp/work/e2e)
+2026-11-23 02:46:38 [INFO] turn=aad7b661e80b stage=backend_response elapsed=1.585s
+2026-11-23 02:46:38 [INFO] Speaking (grok): 'Grok says: A decorator wraps a function to add behaviour.'
+2026-11-23 02:46:38 [INFO] turn=aad7b661e80b stage=first_audio elapsed=2.284s
+2026-11-23 02:47:23 [INFO] Audio recorder stopped.

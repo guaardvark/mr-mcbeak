@@ -1336,8 +1336,8 @@ def mic_check(config: dict) -> int:
     the microphone, and how loud the user's voice arrives. Nothing is sent
     anywhere and no assistant is asked anything."""
     import numpy as np
-    import sounddevice as sd
-    from core import speech_gate
+    from core import audio_device, speech_gate
+    sd = audio_device.module()
     if other_copies():
         print(f"{app_name(config)} is listening; stop it first (mcbeak --stop), or it will hear the test.", file=sys.stderr)
         return 1
@@ -1478,7 +1478,11 @@ def team_command(argv) -> int:
     group.add_argument("name", help="What you will call the group out loud")
     group.add_argument("members", nargs="*", help="Member names")
     args = parser.parse_args(argv)
-    raw = load_config(args.config)
+    try:
+        raw = load_config(args.config)
+    except ValueError as err:
+        print(err, file=sys.stderr)
+        return 1
     path = team.team_path()
     try:
         if args.action == "add":
@@ -1551,14 +1555,75 @@ def team_command(argv) -> int:
     return 0
 
 
+def audio_or_exit(config: dict, microphone: bool = True):
+    """Stop with one plain sentence when the speakers (and the microphone, when
+    it is needed) cannot be used, before any model loads."""
+    from core import audio_device
+    audio_cfg = config.get("audio") or {}
+    problem = audio_device.output_problem()
+    if microphone and not problem:
+        problem = audio_device.input_problem(int(audio_cfg.get("sample_rate", 16000)), int(audio_cfg.get("channels", 1)))
+    if problem:
+        sys.exit(problem + "\nCommands that need no audio still work: mcbeak team, mcbeak settings, "
+                 "mcbeak transcript, mcbeak --cli NAME \"question\", mcbeak --doctor.")
+
+
+# The settings `mcbeak settings` shows in effect: what decides whether the
+# listener runs well on this machine
+SHOWN_SETTINGS = ("stt.model_size", "stt.name_check_model", "stt.device", "stt.compute_type",
+                  "audio.vad", "audio.turn_detection", "emotion.enabled", "tts.models_dir",
+                  "system.remember_conversations")
+
+
+def _leaves(data: dict, prefix: str = ""):
+    for key, value in data.items():
+        if isinstance(value, dict) and value:
+            yield from _leaves(value, f"{prefix}{key}.")
+        else:
+            yield f"{prefix}{key}", value
+
+
+def settings_command(argv) -> int:
+    """`mcbeak settings`: where your settings file is, what it sets, and the
+    settings in effect that matter most on a new machine."""
+    parser = argparse.ArgumentParser(prog="mcbeak settings",
+                                     description="Show your settings file and the settings in effect")
+    parser.add_argument("--config", default="config.yaml", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    path = local_settings.settings_path()
+    try:
+        mine = local_settings.parse(local_settings.read_text(path), str(path))
+        config = load_config(args.config)
+        validate_config(config)
+    except (ValueError, OSError) as err:
+        print(err, file=sys.stderr)
+        return 1
+    print(f"\n  Settings file: {path}" + ("" if path.exists() else " (not created yet; config.yaml applies as shipped)"))
+    if mine:
+        print("  It sets:")
+        for key, value in _leaves(mine):
+            print(f"    {key}: {value}")
+    print(f"  Defaults: {PROJECT_ROOT / args.config}\n  In effect:")
+    for key in SHOWN_SETTINGS:
+        value = config
+        for part in key.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        print(f"    {key}: {'' if value is None else value}")
+    print(f"  Team file: {team.team_path()}" + ("" if team.team_path().exists() else " (not created yet)"))
+    print("  Change a setting by adding it to the settings file, e.g.\n"
+          "    stt:\n      device: cpu\n  `mcbeak --doctor` checks the result.\n")
+    return 0
+
+
 def main():
     # A native crash (PortAudio, CTranslate2, onnxruntime) prints every thread's Python stack
     faulthandler.enable()
     parser = argparse.ArgumentParser(description="Voice cockpit for AI coding assistants",
                                      epilog="`mcbeak team` shows the team; `mcbeak team add NAME [KIND]` and "
                                             "`mcbeak team remove NAME` change it. `mcbeak project \"...\"` gives "
-                                            "the team a job to work on together. `mcbeak transcript` writes out "
-                                            "a session as a who-said-what script.")
+                                            "the team a job to work on together. `mcbeak settings` shows your "
+                                            "settings file and the settings in effect. `mcbeak transcript` writes "
+                                            "out a session as a who-said-what script.")
     parser.add_argument("--doctor", action="store_true", help="Check configuration and local dependencies without submitting prompts")
     parser.add_argument("--listen", action="store_true", help="Listen continuously (also what plain `mcbeak` does)")
     parser.add_argument("--tmux", action="store_true", help="Launch 5-pane Tmux Cockpit and voice daemon")
@@ -1573,8 +1638,15 @@ def main():
     parser.add_argument("--status-port", type=int, metavar="N",
                         help="While listening, answer GET /health on 127.0.0.1:N (also $MCBEAK_STATUS_PORT; off by default)")
 
+    if len(sys.argv) > 1 and sys.argv[1] in ("team", "settings", "transcript"):
+        # Output piped into head or less ends quietly when the reader stops (a
+        # library loaded above leaves SIGPIPE blocked, so it is unblocked too)
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGPIPE})
     if len(sys.argv) > 1 and sys.argv[1] == "team":
         sys.exit(team_command(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "settings":
+        sys.exit(settings_command(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "project":
         job_parser = argparse.ArgumentParser(
             prog="mcbeak project",
@@ -1599,7 +1671,7 @@ def main():
     args = parser.parse_args()
     try:
         config = team.apply(load_config(args.config))
-    except team.TeamError as err:
+    except (ValueError, OSError) as err:   # TeamError, a broken settings file, a missing config
         sys.exit(str(err))
     console_detail(args.verbose or str((config.get("system") or {}).get("console", "")).lower() == "verbose")
 
@@ -1609,8 +1681,10 @@ def main():
     if args.stop:
         sys.exit(stop_listener(config))
     if args.mic_check:
+        audio_or_exit(config)
         sys.exit(mic_check(config))
     if args.test_voice:
+        audio_or_exit(config, microphone=False)
         test_voices(config)
     elif args.cli:
         target, prompt = args.cli
@@ -1629,6 +1703,10 @@ def main():
             if target.lower() != "team":
                 members = [m for m in config["groups"][group_key]["members"] if m in dispatcher.adapters]
             members = [m for m in members if not dispatcher.adapters[m].unavailable()]
+            for note in config.get("team_notes") or []:
+                show_note(note)
+            if not members:
+                sys.exit("Nobody on the team can answer here. `mcbeak team` shows who is on it and what is missing.")
             heard = StateManager()
             run_council(prompt, members, names, dispatcher.dispatch,
                         lambda m: heard.recent_transcript(exclude_assistant=m, names=names),
@@ -1644,7 +1722,14 @@ def main():
                 key = found["kind"] if found else key
             adapter = dispatcher.adapters.get(key)
             if adapter is None:
-                sys.exit(f"There is no team member called {target}. On the team: {', '.join(names.values())}.")
+                # A member left out because its program is missing says so, and how to add it
+                absent = next((n for n in config.get("team_notes") or []
+                               if team.slug(n).startswith(team.slug(target) + "_")
+                               or team.slug(n).startswith(team.slug(names.get(key, target)) + "_")), None)
+                sys.exit(absent or f"There is no team member called {target}. On the team: {', '.join(names.values())}.")
+            reason = adapter.unavailable()
+            if reason:
+                sys.exit(f"{names.get(key, key)} cannot answer here: {reason}.")
             resp, voice, speaker = dispatcher.dispatch(key, build_prompt(
                 prompt, key, names.get(key, key), "", [],
                 hint=not getattr(adapter, "spoken_system", False), role=adapter.role))
@@ -1656,6 +1741,7 @@ def main():
             status_port = port_from(args.status_port)
         except ValueError as err:
             sys.exit(str(err))
+        audio_or_exit(config)
         lock = claim_listener(config, replace=args.replace)  # noqa: F841 (kept open)
         run_voice_daemon(config, use_tmux=args.tmux, config_path=args.config, status_port=status_port)
 

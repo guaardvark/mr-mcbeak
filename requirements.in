@@ -1,0 +1,13 @@
+# What the code imports directly. requirements.txt pins these and everything
+# they pull in; regenerate it after changing this file with
+#   uv pip compile requirements.in --universal --python-version 3.11 -o requirements.txt
+faster-whisper      # speech recognition (core/stt_engine.py); ships Silero VAD
+ctranslate2         # Whisper's runtime; asked how many CUDA GPUs there are
+huggingface_hub     # downloads the Whisper, end-of-turn and tone models
+onnxruntime         # Silero VAD, Smart Turn, emotion2vec, Piper and Kokoro (CPU build)
+piper-tts           # Piper voices
+kokoro-onnx==0.6.1  # Kokoro voices
+sounddevice         # microphone and speakers (needs the PortAudio library)
+numpy
+pyyaml
+requests

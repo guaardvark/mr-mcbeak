@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Optional, Dict, Any
 
 import numpy as np
-import sounddevice as sd
 
+from core import audio_device
+from core.audio_device import sd
 from core.text_sanitizer import clean_text_for_tts, split_into_sentences
 
 logger = logging.getLogger(__name__)
@@ -120,6 +121,7 @@ class TTSEngine:
             if stream.samplerate == sample_rate:
                 return stream
             self._close(stream, drain=True)
+        audio_device.module()   # AudioUnavailable, saying what to install, when PortAudio is missing
         stream = sd.OutputStream(samplerate=sample_rate, channels=1, dtype="float32")
         try:
             stream.start()
