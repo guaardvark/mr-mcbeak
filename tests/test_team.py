@@ -226,8 +226,9 @@ class SpokenRequestTests(unittest.TestCase):
         self.assertIsNone(command("please"))
         self.assertIsNone(command("repeat the last command in the terminal"))
         self.assertEqual(command("Shut up. Shut up."), "stop")
-        self.assertEqual(command("Yeah, no, not you."), "go to sleep")
-        self.assertEqual(command("Never mind"), "go to sleep")
+        self.assertEqual(command("Yeah, no, not you."), "never mind")
+        self.assertEqual(command("Never mind"), "never mind")
+        self.assertEqual(command("go to sleep"), "go to sleep")
         self.assertIsNone(command("no"))
 
     def test_name_check_does_not_override_a_greeting_to_someone_else(self):
