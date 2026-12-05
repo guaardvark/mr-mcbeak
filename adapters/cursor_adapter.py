@@ -4,7 +4,7 @@ Runs `agent -p --output-format json`, resuming the same chat on later turns.
 """
 import shutil
 from typing import Optional, Dict, Any
-from adapters.base_adapter import BaseAdapter
+from adapters.base_adapter import BaseAdapter, find_program
 
 
 class CursorAdapter(BaseAdapter):
@@ -14,9 +14,9 @@ class CursorAdapter(BaseAdapter):
 
     def __init__(self, config: Dict[str, Any]):
         super().__init__(name="Cursor Agent", target_id="cursor", config=config)
-        self.cli_binary = (
-            shutil.which(config.get("cli_cmd") or "agent") or shutil.which("cursor-agent") or "agent"
-        )
+        configured = config.get("cli_cmd")
+        self.cli_binary = (find_program(configured, "agent") if configured
+                           else shutil.which("agent") or shutil.which("cursor-agent") or "agent")
 
     def execute(self, prompt: str, cwd: Optional[str] = None, context=None) -> str:
         if not prompt or not prompt.strip():

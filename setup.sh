@@ -95,9 +95,9 @@ echo "📦 Installing / verifying Python dependencies (pinned in requirements.tx
 "$VENV_DIR/bin/pip" install --quiet --disable-pip-version-check -r "$SCRIPT_DIR/requirements.txt"
 
 # The microphone and speakers go through PortAudio, a system library pip cannot install
-if ! "$VENV_DIR/bin/python" -c "import sounddevice" >/dev/null 2>&1; then
-    echo "⚠️  The PortAudio library is not installed, so the microphone and speakers cannot be used yet."
-    echo "   Debian/Ubuntu: sudo apt install libportaudio2   Fedora: sudo dnf install portaudio   Arch: sudo pacman -S portaudio"
+AUDIO_PROBLEM="$(MCBEAK_DIR="$SCRIPT_DIR" "$VENV_DIR/bin/python" -c 'import os, sys; sys.path.insert(0, os.environ["MCBEAK_DIR"]); from core import audio_device; print(audio_device.library_problem() or "")' 2>/dev/null || echo "The microphone and speakers could not be checked.")"
+if [ -n "$AUDIO_PROBLEM" ]; then
+    echo "⚠️  $AUDIO_PROBLEM"
     echo "   Setup carries on; everything except listening and speaking works without it."
 fi
 

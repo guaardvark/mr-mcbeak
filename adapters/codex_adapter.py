@@ -12,7 +12,7 @@ import json
 import shutil
 from typing import Any, Dict, Optional
 
-from adapters.base_adapter import BaseAdapter
+from adapters.base_adapter import BaseAdapter, find_program
 
 NO_TELEMETRY_ARGS = [
     "-c", "analytics.enabled=false", "-c", "feedback.enabled=false",
@@ -23,7 +23,7 @@ NO_TELEMETRY_ARGS = [
 class CodexAdapter(BaseAdapter):
     def __init__(self, config: Dict[str, Any]):
         super().__init__(name=config.get("name") or "Codex", target_id="codex", config=config)
-        self.cli_binary = shutil.which(config.get("cli_cmd") or "codex") or "codex"
+        self.cli_binary = find_program(config.get("cli_cmd"), "codex")
         # Arguments for an interactive `codex` in a tmux pane
         self.launch_args = list(NO_TELEMETRY_ARGS)
 

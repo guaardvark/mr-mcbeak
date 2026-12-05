@@ -5,7 +5,7 @@ same session on later turns.
 """
 import shutil
 from typing import Optional, Dict, Any
-from adapters.base_adapter import BaseAdapter
+from adapters.base_adapter import BaseAdapter, find_program
 
 
 class GrokAdapter(BaseAdapter):
@@ -15,7 +15,7 @@ class GrokAdapter(BaseAdapter):
 
     def __init__(self, config: Dict[str, Any]):
         super().__init__(name="Grok", target_id="grok", config=config)
-        self.cli_binary = shutil.which(config.get("cli_cmd") or "grok") or "grok"
+        self.cli_binary = find_program(config.get("cli_cmd"), "grok")
 
     def execute(self, prompt: str, cwd: Optional[str] = None, context=None) -> str:
         if not prompt or not prompt.strip():

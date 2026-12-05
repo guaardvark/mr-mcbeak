@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Optional, Dict, Any
-from adapters.base_adapter import BaseAdapter
+from adapters.base_adapter import BaseAdapter, find_program
 from core.approval import rule_prefix, subcommands
 from core.council import SPOKEN_SYSTEM
 from core.privacy import child_env
@@ -44,7 +44,7 @@ class ClaudeAdapter(BaseAdapter):
 
     def __init__(self, config: Dict[str, Any]):
         super().__init__(name="Claude Code", target_id="claude", config=config)
-        self.cli_binary = shutil.which(config.get("cli_cmd") or "claude") or "claude"
+        self.cli_binary = find_program(config.get("cli_cmd"), "claude")
         # low | medium | high | xhigh | max; unset keeps Claude Code's own default
         self.effort = config.get("effort")
         # MCP servers for voice turns: "all" (Claude Code's normal set), "none", or

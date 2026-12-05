@@ -26,6 +26,15 @@ from core.privacy import child_env
 logger = logging.getLogger(__name__)
 
 
+def find_program(configured: Optional[str], default: str) -> str:
+    """The program to run: the configured name or path, else the default name,
+    resolved on PATH when it is there. A configured path that does not exist is
+    kept as given, so the member reports it missing instead of running another
+    copy of the program found on PATH."""
+    name = configured or default
+    return shutil.which(name) or name
+
+
 class BaseAdapter(ABC):
     """
     Abstract interface for invoking a CLI or API assistant.

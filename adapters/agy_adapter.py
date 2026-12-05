@@ -4,7 +4,7 @@ Runs `agy -p --output-format json`, resuming the same conversation on later turn
 """
 import shutil
 from typing import Optional, Dict, Any
-from adapters.base_adapter import BaseAdapter
+from adapters.base_adapter import BaseAdapter, find_program
 
 
 class AntigravityAdapter(BaseAdapter):
@@ -14,7 +14,7 @@ class AntigravityAdapter(BaseAdapter):
 
     def __init__(self, config: Dict[str, Any]):
         super().__init__(name="Antigravity", target_id="antigravity", config=config)
-        self.cli_binary = shutil.which(config.get("cli_cmd") or "agy") or "agy"
+        self.cli_binary = find_program(config.get("cli_cmd"), "agy")
 
     def execute(self, prompt: str, cwd: Optional[str] = None, context=None) -> str:
         if not prompt or not prompt.strip():

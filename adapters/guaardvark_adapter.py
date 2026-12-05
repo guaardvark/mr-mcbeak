@@ -9,7 +9,7 @@ import shutil
 import logging
 from pathlib import Path
 from typing import Optional, Dict, Any
-from adapters.base_adapter import BaseAdapter
+from adapters.base_adapter import BaseAdapter, find_program
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ class GuaardvarkAdapter(BaseAdapter):
 
     def __init__(self, config: Dict[str, Any]):
         super().__init__(name="Guaardvark", target_id="guaardvark", config=config)
-        self.cli_binary = shutil.which(config.get("cli_cmd") or "guaardvark") or "guaardvark"
+        self.cli_binary = find_program(config.get("cli_cmd"), "guaardvark")
         # An address set for the member wins; otherwise it is looked up on each
         # turn, so a Guaardvark restarted on another port is still found
         self._api_url = config.get("api_url") or None

@@ -13,8 +13,8 @@ from typing import Optional
 try:
     import sounddevice as sd
     IMPORT_ERROR: Optional[BaseException] = None
-except (OSError, ImportError) as err:   # OSError: PortAudio missing; ImportError: package missing
-    sd = None
+except Exception as err:   # OSError: PortAudio missing; ImportError: package missing;
+    sd = None                # PortAudioError: PortAudio cannot start, e.g. no sound server to reach
     IMPORT_ERROR = err
 
 INSTALL_PORTAUDIO = ("Install PortAudio (Debian/Ubuntu: sudo apt install libportaudio2; "
@@ -31,6 +31,9 @@ def library_problem() -> Optional[str]:
         return None
     if isinstance(IMPORT_ERROR, ImportError):
         return "The sounddevice package is not installed in this Python. Run ./setup.sh."
+    if not isinstance(IMPORT_ERROR, OSError):
+        return (f"PortAudio, which Mr. McBeak uses for the microphone and speakers, could not start ({IMPORT_ERROR}). "
+                "Check that the sound server (PipeWire or PulseAudio) is running for this user, then run mcbeak --doctor.")
     return f"The PortAudio library, which Mr. McBeak uses for the microphone and speakers, is not installed. {INSTALL_PORTAUDIO}"
 
 
