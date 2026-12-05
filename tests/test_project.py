@@ -23,7 +23,7 @@ def members():
 
 class RequestTests(unittest.TestCase):
     def test_asking_the_team_to_work_together_is_a_job(self):
-        for said in ("Work together to make a video about a fox.",
+        for said in ("Work together to make a video about the new release.",
                      "Can you all team up on a poster?",
                      "I want you to collaborate on a jingle",
                      "Let's make this a team project",
@@ -42,7 +42,7 @@ class RequestTests(unittest.TestCase):
                            ("Let's collaborate on a jingle. Codex, you coordinate.", "codex"),
                            ("Work together and write a haiku, led by Claude Code", "claude"),
                            ("Work together to make a video, and have Claude take the lead", "claude"),
-                           ("Work together to make a video about a fox who leads a pack", None)):
+                           ("Work together to make a video about a coach who leads a team", None)):
             self.assertEqual(project.request(said, NAMES)[1], lead, said)
 
 
@@ -79,7 +79,7 @@ class RunTests(unittest.TestCase):
     def run_job(self, ask, **kwargs):
         said, events = [], []
         folder = Path(tempfile.mkdtemp())
-        job = project.Project("make a fox film", members(), "claude", ask, lambda m, t: said.append((m, t)),
+        job = project.Project("make a launch film", members(), "claude", ask, lambda m, t: said.append((m, t)),
                               folder=folder, on_event=lambda kind, **f: events.append((kind, f)), **kwargs)
         return job, job.run(), said, events, folder
 

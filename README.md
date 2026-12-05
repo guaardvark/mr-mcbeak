@@ -13,7 +13,10 @@ PortAudio library (microphone and speakers), wget or curl, about 3 GB of disk
 for the models, and the command-line program of each assistant you want on
 the team, installed and signed in (see "The team"). No GPU is needed (see "No
 NVIDIA GPU"). On Debian 12 or Ubuntu 24.04 (on Ubuntu 22.04, whose Python is
-3.10, add `python3.11 python3.11-venv`):
+3.10, add `python3.11 python3.11-venv`; on Ubuntu 26.04, whose `python3` is
+3.14 and has no kokoro-onnx build, add `python3.12 python3.12-venv` from the
+deadsnakes PPA). `setup.sh` looks for `python3.12`, then 3.13, 3.11 and
+`python3`; `MCBEAK_PYTHON=/path/to/python ./setup.sh` names another one.
 
 ```
 sudo apt install python3 python3-venv libportaudio2 wget git
@@ -34,7 +37,7 @@ mcbeak --cli grok "what is a decorator"        # one text turn, no microphone
 mcbeak --cli team "which database should we use"   # ask everyone
 mcbeak team           # who is on the team
 mcbeak team add Grok  # add a member; see "The team"
-mcbeak project "plan a 20-second video about a lighthouse"   # the team works on one job; see "Working together"
+mcbeak project "plan a 20-second video that shows this repo"   # the team works on one job; see "Working together"
 mcbeak transcript     # the last session as a who-said-what script; see "Transcripts"
 mcbeak settings       # your settings file and the settings in effect; see "Config"
 ```
@@ -135,7 +138,7 @@ Speaking to it by name tries it again, and one good answer puts it back.
 it does one job with one result:
 
 ```
-Hey team, work together to plan a 20-second video about a fox that keeps a lighthouse.
+Hey team, work together to plan a 20-second video that shows this repo.
 Hey team, team up on the release notes, with Grok leading.
 ```
 
@@ -191,7 +194,7 @@ in text; neither has tools or files here. One part may take up to
 In a terminal, without the microphone:
 
 ```
-mcbeak project "plan a 20-second video about a fox that keeps a lighthouse"
+mcbeak project "plan a 20-second video that shows this repo"
 mcbeak project "tighten the README" --lead Grok --group reviewers --rounds 1
 ```
 
@@ -231,8 +234,8 @@ mcbeak project "tighten the README" --lead Grok --group reviewers --rounds 1
   (`audio.continuation_seconds`), before the reply has been spoken in full, and
   the reply stops and the whole sentence is asked again as one question.
 - Claude's replies start playing as soon as the first sentence is written
-  (`system.speak_early`); with Opus that was about 0.8 s sooner on a
-  three-sentence answer. One-sentence answers play when they are complete.
+  (`system.speak_early`), while the rest is still arriving. One-sentence
+  answers play when they are complete.
 - A Claude member's `claude` process stays up between questions
   (`keep_alive`), so a turn does not pay for starting it: 0.62 s against
   1.14 s on short questions with Haiku. Talking over a reply ends that process
@@ -362,7 +365,7 @@ assistants:
 `config.yaml` holds the wake words, voices and the per-assistant keys
 `permissions`, `model`, `workspace` and `timeout_seconds`. Claude also takes
 `effort` (low to max) and `mcp`: `none` by default for voice turns, `all`, or a
-list of your MCP server names. Loading MCP servers added about 1.5 s and $0.05 to
+list of your MCP server names. Loading MCP servers added about 1.4 s and $0.05 to
 every short turn when measured, so add only the ones you want by voice. The `council` section
 lists who answers to "Hey Team". STT model and device are under `stt`; for a
 machine without an NVIDIA GPU see below. `mcbeak settings` shows where your
@@ -425,6 +428,8 @@ unauthenticated requests can be ignored.
 ```
 .venv/bin/python -m unittest discover tests
 ```
+
+`./setup.sh` runs the same suite as its last step.
 
 ## Reliability and controls
 

@@ -33,28 +33,62 @@ fetch() {
     mv "$out.part" "$out"
 }
 
-# 1. Python 3.11 to 3.13 (requirements.txt is pinned for these) in a dedicated venv
-if [ ! -x "$VENV_DIR/bin/python" ]; then
-    PYTHON_CMD=""
+# 1. Python 3.11 to 3.13 (requirements.txt is pinned for these; kokoro-onnx
+#    0.6.1 has no build for 3.14, Ubuntu 26.04's own python3) in a dedicated venv
+python_supported() {
+    "$1" -c 'import sys; sys.exit(0 if (3, 11) <= sys.version_info[:2] <= (3, 13) else 1)' 2>/dev/null
+}
+
+pick_python() {
+    local candidate
+    if [ -n "${MCBEAK_PYTHON:-}" ]; then
+        if command -v "$MCBEAK_PYTHON" >/dev/null 2>&1 && python_supported "$MCBEAK_PYTHON"; then
+            echo "$MCBEAK_PYTHON"
+            return 0
+        fi
+        echo "MCBEAK_PYTHON=$MCBEAK_PYTHON is not a Python 3.11 to 3.13." >&2
+        return 1
+    fi
     for candidate in python3.12 python3.13 python3.11 python3; do
-        if command -v "$candidate" >/dev/null 2>&1 && \
-           "$candidate" -c 'import sys; sys.exit(not ((3, 11) <= sys.version_info[:2] <= (3, 13)))' 2>/dev/null; then
-            PYTHON_CMD="$candidate"
-            break
+        if command -v "$candidate" >/dev/null 2>&1 && python_supported "$candidate"; then
+            echo "$candidate"
+            return 0
         fi
     done
-    if [ -z "$PYTHON_CMD" ]; then
-        echo "❌ Mr. McBeak needs Python 3.11, 3.12 or 3.13, and none was found" \
-             "(python3 is $(python3 --version 2>&1 || echo missing))." >&2
-        echo "   Ubuntu 22.04: sudo apt install python3.11 python3.11-venv; elsewhere install Python 3.12 with its venv module; then run ./setup.sh again." >&2
+    return 1
+}
+
+no_python_help() {
+    local found="none"
+    command -v python3 >/dev/null 2>&1 && found="$(python3 --version 2>&1)"
+    {
+        echo "❌ Mr. McBeak needs Python 3.11, 3.12 or 3.13 (3.14 does not work: kokoro-onnx 0.6.1"
+        echo "   has no build for it). This machine's python3 is: $found"
+        echo ""
+        echo "   Ubuntu 22.04:  sudo apt install python3.11 python3.11-venv"
+        echo "   Ubuntu 26.04 or Debian:"
+        echo "       sudo add-apt-repository ppa:deadsnakes/ppa"
+        echo "       sudo apt install python3.12 python3.12-venv"
+        echo "   Then run ./setup.sh again. To use a Python elsewhere on this machine:"
+        echo "       MCBEAK_PYTHON=/path/to/python3.12 ./setup.sh"
+    } >&2
+}
+
+if [ ! -x "$VENV_DIR/bin/python" ]; then
+    if ! PYTHON_CMD="$(pick_python)"; then
+        no_python_help
         exit 1
     fi
-    echo "📦 Creating an isolated Python virtual environment at $VENV_DIR with $PYTHON_CMD ($("$PYTHON_CMD" --version))..."
+    echo "📦 Creating an isolated Python virtual environment at $VENV_DIR with $PYTHON_CMD ($("$PYTHON_CMD" --version 2>&1))..."
     if ! "$PYTHON_CMD" -m venv "$VENV_DIR"; then
         rm -rf "$VENV_DIR"
-        echo "❌ $PYTHON_CMD cannot create a virtual environment. Debian/Ubuntu: sudo apt install ${PYTHON_CMD}-venv, then run ./setup.sh again." >&2
+        echo "❌ $PYTHON_CMD cannot create a virtual environment. Debian/Ubuntu: sudo apt install ${PYTHON_CMD##*/}-venv, then run ./setup.sh again." >&2
         exit 1
     fi
+elif ! python_supported "$VENV_DIR/bin/python"; then
+    echo "❌ $VENV_DIR was built with $("$VENV_DIR/bin/python" --version 2>&1), which the voice packages do not install on." >&2
+    echo "   Remove that folder and run ./setup.sh again; it will pick a supported Python." >&2
+    exit 1
 fi
 
 echo "📦 Installing / verifying Python dependencies (pinned in requirements.txt)..."
