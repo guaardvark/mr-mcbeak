@@ -300,11 +300,18 @@ const stateLabel = (member, now, onJob) => {
   return "";
 };
 
-const MemberCard = ({ member, colour, now, called, role }) => {
+const MemberCard = ({ member, colour, now, called, role, onCall }) => {
   const active = member.state !== "idle";
   const card = (
     <Box
+      role={onCall ? "button" : undefined}
+      tabIndex={onCall ? 0 : undefined}
+      aria-label={onCall ? `${called ? "Stop" : "Start"} talking to ${member.name}` : undefined}
+      onClick={onCall}
+      onKeyDown={onCall ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onCall(); } } : undefined}
       sx={(theme) => ({
+        cursor: onCall ? "pointer" : "default",
+        "&:hover": onCall ? { borderColor: alpha(colour, 0.9) } : {},
         display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75, p: 1.5, width: 132,
         borderRadius: 3, border: `1px solid ${active || called ? alpha(colour, 0.7) : theme.palette.divider}`,
         bgcolor: active ? alpha(colour, 0.1) : "transparent", opacity: member.sitting_out ? 0.45 : 1,
@@ -338,7 +345,9 @@ const MemberCard = ({ member, colour, now, called, role }) => {
       </Typography>
     </Box>
   );
-  return member.sitting_out ? <Tooltip title={`Sitting out: ${member.sitting_out}`}>{card}</Tooltip> : card;
+  const tip = member.sitting_out ? `Sitting out: ${member.sitting_out}`
+    : onCall ? (called ? "Listening for you. Click again to stop." : `Click, then speak to ${member.name}; no name needed.`) : "";
+  return tip ? <Tooltip title={tip}>{card}</Tooltip> : card;
 };
 
 // In a team reply the voice opens with the speaker's name ("Grok here.", "This is Grok."); the
@@ -517,6 +526,19 @@ const LiveStage = ({ running, busy, canSwitch, onSwitch, version, switchError })
   const micOpen = Boolean(live && live.microphone.open);
   const micPaused = Boolean(live && live.microphone.paused);
 
+  // A click on a member's card does what calling it by name does: it listens for the next words
+  const callMember = async (key) => {
+    try {
+      const reply = await fetch(`${BASE_URL}/mcbeak/attention`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target: key }),
+      });
+      const body = await reply.json().catch(() => ({}));
+      setStopError(reply.ok ? null : body.error || body.message || "That member could not be called from here.");
+    } catch {
+      setStopError("Guaardvark did not answer.");
+    }
+  };
+
   // Stop listening closes the microphone only; the listener, its assistants and their work carry on
   const setMic = async (on) => {
     setMicBusy(true);
@@ -623,7 +645,8 @@ const LiveStage = ({ running, busy, canSwitch, onSwitch, version, switchError })
         <>
           <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1.5, px: 2, pt: 1 }}>
             {live.members.map((m) => (
-              <MemberCard key={m.key} member={m} colour={colourOf(m.key)} now={live.now} called={called(m.key)} role={roleOf(m.key)} />
+              <MemberCard key={m.key} member={m} colour={colourOf(m.key)} now={live.now} called={called(m.key)} role={roleOf(m.key)}
+                onCall={() => callMember(m.key)} />
             ))}
           </Box>
           {job && <JobPanel job={job} colourOf={colourOf} />}

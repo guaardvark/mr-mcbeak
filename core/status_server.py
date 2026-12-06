@@ -76,12 +76,15 @@ class StatusServer:
     interface from a daemon thread. `live(since)` returns the /live document."""
 
     def __init__(self, port: int, state: Callable[[], Mapping], live: Optional[Callable[[int], Mapping]] = None,
-                 interrupt: Optional[Callable[[], bool]] = None, listen: Optional[Callable[[bool], bool]] = None):
+                 interrupt: Optional[Callable[[], bool]] = None, listen: Optional[Callable[[bool], bool]] = None,
+                 attend: Optional[Callable[[str], Mapping]] = None):
         self._state = state
         self._live = live
         self._interrupt = interrupt
         # listen(on) opens or closes the microphone and returns whether it is open
         self._listen = listen
+        # attend(member) does what calling that member by name does (a click on its card)
+        self._attend = attend
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -108,6 +111,21 @@ class StatusServer:
                 self._send(200, body)
 
             def do_POST(self):
+                if urlsplit(self.path).path == "/attention" and owner._attend is not None:
+                    if self.headers.get("X-McBeak") != "attention":
+                        return self._send(403, {"error": "the X-McBeak: attention header is required"})
+                    try:
+                        size = int(self.headers.get("Content-Length") or 0)
+                        target = str(json.loads(self.rfile.read(size) or b"{}").get("target") or "")
+                    except (ValueError, AttributeError):
+                        return self._send(400, {"error": 'send {"target": "<member>"}'})
+                    try:
+                        return self._send(200, dict(owner._attend(target)))
+                    except KeyError:
+                        return self._send(404, {"error": f"nobody on the team is called {target!r}"})
+                    except Exception:
+                        logger.exception("Status endpoint could not turn the attention")
+                        return self._send(500, {"error": "the attention could not be turned"})
                 if urlsplit(self.path).path == "/listening" and owner._listen is not None:
                     if self.headers.get("X-McBeak") != "listening":
                         return self._send(403, {"error": "the X-McBeak: listening header is required"})

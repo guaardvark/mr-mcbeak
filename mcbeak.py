@@ -516,7 +516,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
     # Answers from the first moment, so a host waiting on it sees "starting"
     # while the models load
     live = {"status": "starting", "roster": None, "recorder": None, "state": None, "tts": None,
-            "conversation": None, "interrupt": None, "listen": None, "paused": False}
+            "conversation": None, "interrupt": None, "listen": None, "attend": None, "paused": False}
     # The conversation as it happens, for a screen (core/live_feed.py); memory only
     live_feed = LiveFeed()
     if status_port is not None:
@@ -571,7 +571,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         try:
             bound = StatusServer(status_port, status_state, live_state,
                                  interrupt=lambda: bool(live["interrupt"] and live["interrupt"]("the Stop button")),
-                                 listen=lambda on: bool(live["listen"] and live["listen"](on))).start()
+                                 listen=lambda on: bool(live["listen"] and live["listen"](on)),
+                                 attend=lambda target: live["attend"](target) if live["attend"] else {}).start()
             logger.info(f"Status endpoint on http://127.0.0.1:{bound}/health")
         except OSError as err:
             logger.error(f"Status port {status_port} could not be opened ({err}); listening without it")
@@ -1374,6 +1375,27 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             live_feed.emit("microphone", on=False)
         return recorder.listening
     live["listen"] = set_listening
+
+    def attend(target: str) -> dict:
+        """A click on a member's card: as if it had been called by name, it
+        listens for the follow-up window, so the next words go to it without
+        its name. A click on the member already listening ends that window."""
+        if target not in roster.members and not roster.is_group(target):
+            raise KeyError(target)
+        if state_mgr.current_mode == "active" and state_mgr.active_assistant == target:
+            state_mgr.reset_to_passive()
+            show_note("stopped listening for a question")
+            return {"target": target, "listening": False}
+        if not recorder.listening:
+            set_listening(True)
+        state_mgr.activate_assistant(target)
+        name = "Team" if target == "team" else display_names.get(target, target)
+        if system_cfg.get("sound_cues", True) and not tts.is_playing:
+            tts.play_sound_cue("chime")
+        show_note(f"{name} is listening (clicked)")
+        live_feed.emit("wake", target=target, name=name)
+        return {"target": target, "listening": True}
+    live["attend"] = attend
     live["recorder"], live["status"] = recorder, "ok"
     print_banner(config, roster, system_cfg.get("default_assistant", "claude"))
 

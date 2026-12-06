@@ -4,6 +4,7 @@
     GET       /live       the conversation as it happens (the listener's /live), this machine only
     GET       /live/stream  the same, as one held event stream
     POST      /listening  {"on": bool}: open or close the microphone; the listener keeps running
+    POST      /attention  {"target": member}: that member listens, as if called by name (a click on its card)
     POST      /interrupt  stop whoever is working (what was said meanwhile is asked next), this machine only
     GET, PUT  /team       ~/.config/mcbeak/team.yaml, through core/team.py's rules
     GET       /voice-sample  one line spoken in a voice (WAV), to hear it before choosing it
@@ -166,6 +167,26 @@ def listening():
             return success_response(json.loads(reply.read().decode("utf-8")))
     except urllib.error.HTTPError:
         return error_response("This listener predates Stop listening without turning off. Turn it off and on once.", 409)
+    except (urllib.error.URLError, OSError, ValueError):
+        return error_response("Mr. McBeak is not running.", 409)
+
+
+@mcbeak_bp.route("/attention", methods=["POST"])
+def attention():
+    """A click on a member's card ({"target": "<member>"}): that member listens for
+    the follow-up window, as if called by name; a second click ends it."""
+    if not auth_guard.request_is_from_this_machine():
+        return error_response(NOT_HERE, 403)
+    target = str((request.get_json(silent=True) or {}).get("target") or "")
+    ask = urllib.request.Request(f"{LISTENER}/attention", data=json.dumps({"target": target}).encode("utf-8"),
+                                 method="POST", headers={"X-McBeak": "attention", "Content-Type": "application/json"})
+    try:
+        with _local.open(ask, timeout=10) as reply:
+            return success_response(json.loads(reply.read().decode("utf-8")))
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return error_response(f"Nobody on the team is called {target}.", 404)
+        return error_response("This listener predates click to talk. Turn it off and on once.", 409)
     except (urllib.error.URLError, OSError, ValueError):
         return error_response("Mr. McBeak is not running.", 409)
 
