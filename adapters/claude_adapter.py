@@ -151,9 +151,10 @@ class ClaudeAdapter(BaseAdapter):
         if '"type":"user"' not in line[:40] or '"tool_result"' in line:
             return None
         try:
-            content = (json.loads(line).get("message") or {}).get("content")
+            message = json.loads(line).get("message")
         except ValueError:
             return None
+        content = message.get("content") if isinstance(message, dict) else None
         if isinstance(content, list):
             content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
         return content if isinstance(content, str) else None
@@ -219,7 +220,10 @@ class ClaudeAdapter(BaseAdapter):
             self._track_tools(line, open_tools)
             self._note_work(line, context)
             if self.step_sink:
-                self._report_steps(line)
+                try:
+                    self._report_steps(line)
+                except Exception as err:   # the terminal panel never costs a turn
+                    logger.warning(f"[{self.name}] A step could not be shown: {err}")
             if handle:
                 try:
                     handle(line)
@@ -273,9 +277,12 @@ class ClaudeAdapter(BaseAdapter):
             event = json.loads(line)
         except ValueError:
             return
+        if not isinstance(event, dict):
+            return
         kind = event.get("type")
         sub = "  " if event.get("parent_tool_use_id") else ""   # a subagent's own work, indented
-        content = (event.get("message") or {}).get("content")
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
         if kind == "assistant" and isinstance(content, list):
             for block in content:
                 if block.get("type") == "tool_use":
@@ -307,11 +314,14 @@ class ClaudeAdapter(BaseAdapter):
             event = json.loads(line)
         except ValueError:
             return
+        if not isinstance(event, dict):
+            return
         blocks = []
         if event.get("type") == "stream_event":
             blocks = [(event.get("event") or {}).get("content_block") or {}]
         elif event.get("type") in ("assistant", "user"):
-            content = (event.get("message") or {}).get("content")
+            message = event.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
             blocks = content if isinstance(content, list) else []
         for block in blocks:
             if block.get("type") == "tool_use" and block.get("id"):
