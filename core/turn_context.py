@@ -24,6 +24,11 @@ class TurnContext:
     # Set when the user talked over the reply: the rest of the turn is not
     # spoken, but its work carries on and its reply is still shown and kept
     hushed: threading.Event = field(default_factory=threading.Event)
+    # Words added mid-turn after the user talked over the reply: speech starts
+    # again with what is written in answer to them (mcbeak.py, start_speech)
+    resume_speech: bool = False
+    # The core.speech_stream.SentenceFeed the reply is spoken from, while it streams
+    speech_feed: Optional[object] = None
     # Set once whoever answers has started doing something (running a command,
     # reading or changing a file). From then on the turn is never restarted to
     # take in more words; they wait and are asked next.

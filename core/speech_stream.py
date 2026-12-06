@@ -114,11 +114,23 @@ class SentenceFeed:
         if cleaned and len(cleaned) > 1 and re.search(r"[A-Za-z0-9]", cleaned):
             self._out.append(cleaned)
 
+    def skip_ready(self):
+        """Pass over every sentence ready so far (the user talked over them): a
+        speaker started after this begins with what is written next."""
+        with self._lock:
+            self._taken = len(self._out)
+
+    @property
+    def unspoken(self) -> bool:
+        with self._lock:
+            return len(self._out) > self._taken and not self._muted
+
     # -- speaker side ------------------------------------------------------
     def sentences(self, context=None) -> Iterator[str]:
         """Sentences as they become ready; ends when the reply is complete,
-        muted, or the turn is cancelled."""
-        i = 0
+        muted, or the turn is cancelled. Starts after any sentences skip_ready() passed over."""
+        with self._lock:
+            i = self._taken
         while True:
             with self._lock:
                 while i >= len(self._out) and not self._done and not self._muted:

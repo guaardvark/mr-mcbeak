@@ -1075,6 +1075,14 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                         and not ahead.cancelled.is_set() and hasattr(adapter, "add_to_turn") \
                         and adapter.add_to_turn(prompt):
                     ahead.prompt = f"{ahead.prompt} {prompt}"
+                    if ahead.hushed.is_set():
+                        # Talking over the reply quieted it; what is written in answer
+                        # to these words is spoken, not what they were said over
+                        feed_ahead = getattr(ahead, "speech_feed", None)
+                        if feed_ahead is not None:
+                            feed_ahead.skip_ready()
+                        ahead.resume_speech = True
+                        ahead.hushed.clear()
                     logger.info(f"Added to the work under way for {target}")
                     show_you(shown_name, prompt, "added to the work under way")
                     live_feed.emit("ask", turn=ahead.id, target=target, name=shown_name, text=prompt,
@@ -1219,23 +1227,35 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                             if feed.delivered:
                                 cut = ", interrupted" if context.cancelled.is_set() else ""
                                 logger.info(f"Spoke ({target}) as the reply arrived{cut}: {feed.delivered!r}")
+                        def start_speech():
+                            """Speak the feed from here on: first when a sentence is ready, and
+                            again after words added mid-turn ended a quieted speaker."""
+                            if context.cancelled.is_set() or context.hushed.is_set() or not feed.unspoken:
+                                return
+                            speech = live.get("speech")
+                            if speech is not None:
+                                if not getattr(context, "resume_speech", False) or speech.is_alive():
+                                    return
+                                speech.join()
+                                context.resume_speech = False
+                            stop_cue()
+                            logger.info(f"Speaking ({target}) as the reply arrives")
+                            live["speech"] = threading.Thread(
+                                target=conversation.speak_stream, name="reply-speech", daemon=True,
+                                args=(feed, adapter.voice_file, adapter.voice_speaker, context),
+                                kwargs={"who": target})
+                            live["speech"].start()
                         if speak_early and streams:
                             feed = SentenceFeed(max_sentences=spoken_sentences)
+                            context.speech_feed = feed
 
                             def on_text(piece):
                                 live_feed.typing(context.id, target, piece or "")
                                 if piece is None:
                                     feed.mute()
                                     return
-                                if feed.add(piece) and "speech" not in live and not context.cancelled.is_set() \
-                                        and not context.hushed.is_set():
-                                    stop_cue()
-                                    logger.info(f"Speaking ({target}) as the reply arrives")
-                                    live["speech"] = threading.Thread(
-                                        target=conversation.speak_stream, name="reply-speech", daemon=True,
-                                        args=(feed, adapter.voice_file, adapter.voice_speaker, context),
-                                        kwargs={"who": target})
-                                    live["speech"].start()
+                                if feed.add(piece):
+                                    start_speech()
                         response, voice_file, speaker_id = dispatcher.dispatch(
                             target, stop_note(target) + full_prompt, context=context,
                             on_text=on_text if streams else None)
@@ -1244,6 +1264,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                         stop_cue()
                         if feed:
                             feed.close()
+                            start_speech()   # the last sentence, or the first after words were added
                         if adapter is not None and not adapter.last_error and not context.cancelled.is_set():
                             roster.benched.pop(target, None)
                         waiting = list(getattr(adapter, "last_held", None) or [])

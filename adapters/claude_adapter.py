@@ -366,6 +366,8 @@ class ClaudeAdapter(BaseAdapter):
         conversation's text; on_text(None) once a tool was refused for lack of
         permission, since what follows explains the refusal and the cockpit asks
         its own question instead."""
+        wrote = [False]   # whether any text came yet, so the next block starts a new paragraph
+
         def handle(line):
             try:
                 event = json.loads(line)
@@ -376,7 +378,11 @@ class ClaudeAdapter(BaseAdapter):
             if event.get("type") == "stream_event":
                 inner = event.get("event") or {}
                 delta = inner.get("delta") or {}
+                if inner.get("type") == "content_block_start" and wrote[0] \
+                        and (inner.get("content_block") or {}).get("type") == "text":
+                    on_text("\n\n")   # text written after a tool call is a new paragraph
                 if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
+                    wrote[0] = True
                     on_text(delta.get("text") or "")
             elif event.get("type") == "user":
                 for block in ((event.get("message") or {}).get("content") or []):
