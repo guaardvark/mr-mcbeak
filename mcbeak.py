@@ -488,7 +488,8 @@ def print_banner(config: dict, roster: Roster, default_assistant: str):
         print(f"  {note}")
     print("\n  Keep talking for 30 s without a name. Talk over a reply to quiet it.")
     print("  Pausing mid-sentence is fine: carry on within a few seconds and it joins up.")
-    print("  What you say while someone is working waits its turn; it does not stop the work.")
+    print("  What you say while someone works never stops the work: Claude Code takes it in mid-task,")
+    print("  the others get it next.")
     print('  To stop the work: say "stop", press Esc here, or run `mcbeak --interrupt`.')
     print('  Also: "go to sleep", "never mind", "new conversation", "repeat that".')
     asker = coordinator or "Hey team"
@@ -515,7 +516,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
     # Answers from the first moment, so a host waiting on it sees "starting"
     # while the models load
     live = {"status": "starting", "roster": None, "recorder": None, "state": None, "tts": None,
-            "conversation": None, "interrupt": None}
+            "conversation": None, "interrupt": None, "listen": None, "paused": False}
     # The conversation as it happens, for a screen (core/live_feed.py); memory only
     live_feed = LiveFeed()
     if status_port is not None:
@@ -552,6 +553,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 "turn": live_feed.turn,
                 "name": app_name(config),
                 "microphone": {"open": bool(recorder and recorder.listening),
+                               # closed on purpose with Stop listening; the listener and its work carry on
+                               "paused": bool(live.get("paused")),
                                "hearing": bool(recorder and recorder.hearing),
                                "levels": [round(v, 4) for v in recorder.recent_levels] if recorder else []},
                 "attention": attention,
@@ -567,7 +570,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             }
         try:
             bound = StatusServer(status_port, status_state, live_state,
-                                 interrupt=lambda: bool(live["interrupt"] and live["interrupt"]("the Stop button"))).start()
+                                 interrupt=lambda: bool(live["interrupt"] and live["interrupt"]("the Stop button")),
+                                 listen=lambda on: bool(live["listen"] and live["listen"](on))).start()
             logger.info(f"Status endpoint on http://127.0.0.1:{bound}/health")
         except OSError as err:
             logger.error(f"Status port {status_port} could not be opened ({err}); listening without it")
@@ -1343,6 +1347,24 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
     )
 
     recorder.start()
+
+    def set_listening(on: bool) -> bool:
+        """Stop listening closes the microphone and nothing else: the
+        assistants, the work under way and the conversation carry on, and
+        Start listening opens it again. Turning Mr. McBeak off is the plugin's
+        Stop, which ends everything."""
+        if on and not recorder.listening:
+            recorder.start()
+            live["paused"], quiet["asleep"] = False, False
+            show_note("listening again")
+            live_feed.emit("microphone", on=True)
+        elif not on and recorder.listening:
+            recorder.stop()
+            live["paused"], quiet["asleep"] = True, True   # no quiet check-ins while it cannot hear
+            show_note("stopped listening; work under way carries on")
+            live_feed.emit("microphone", on=False)
+        return recorder.listening
+    live["listen"] = set_listening
     live["recorder"], live["status"] = recorder, "ok"
     print_banner(config, roster, system_cfg.get("default_assistant", "claude"))
 

@@ -76,10 +76,12 @@ class StatusServer:
     interface from a daemon thread. `live(since)` returns the /live document."""
 
     def __init__(self, port: int, state: Callable[[], Mapping], live: Optional[Callable[[int], Mapping]] = None,
-                 interrupt: Optional[Callable[[], bool]] = None):
+                 interrupt: Optional[Callable[[], bool]] = None, listen: Optional[Callable[[bool], bool]] = None):
         self._state = state
         self._live = live
         self._interrupt = interrupt
+        # listen(on) opens or closes the microphone and returns whether it is open
+        self._listen = listen
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -106,6 +108,19 @@ class StatusServer:
                 self._send(200, body)
 
             def do_POST(self):
+                if urlsplit(self.path).path == "/listening" and owner._listen is not None:
+                    if self.headers.get("X-McBeak") != "listening":
+                        return self._send(403, {"error": "the X-McBeak: listening header is required"})
+                    try:
+                        size = int(self.headers.get("Content-Length") or 0)
+                        on = bool(json.loads(self.rfile.read(size) or b"{}").get("on"))
+                    except (ValueError, AttributeError):
+                        return self._send(400, {"error": 'send {"on": true} or {"on": false}'})
+                    try:
+                        return self._send(200, {"listening": bool(owner._listen(on))})
+                    except Exception:
+                        logger.exception("Status endpoint could not switch the microphone")
+                        return self._send(500, {"error": "the microphone could not be switched"})
                 if urlsplit(self.path).path != "/interrupt" or owner._interrupt is None:
                     return self._send(404, {"error": "not found"})
                 if self.headers.get("X-McBeak") != "interrupt":

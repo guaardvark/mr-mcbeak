@@ -183,6 +183,7 @@ const MicMeter = ({ microphone, running }) => {
 const headline = (doc, running) => {
   if (!running) return { title: "Not listening", detail: "Start listening to open this machine's microphone." };
   if (!doc) return { title: "Starting", detail: "Loading the speech models." };
+  if (doc.microphone.paused) return { title: "Microphone off", detail: "Mr. McBeak is still running and work under way carries on. Start listening to open the microphone." };
   if (!doc.microphone.open) return { title: "Starting", detail: "The microphone is not open yet." };
   const speaking = doc.members.filter((m) => m.state === "speaking");
   const thinking = doc.members.filter((m) => m.state === "thinking");
@@ -512,6 +513,25 @@ const LiveStage = ({ running, busy, canSwitch, onSwitch, version, switchError })
   const queue = (live && live.queue) || [];
   const working = Boolean(live) && (queue.length > 0 || live.members.some((m) => m.state !== "idle"));
   const [stopError, setStopError] = useState(null);
+  const [micBusy, setMicBusy] = useState(false);
+  const micOpen = Boolean(live && live.microphone.open);
+  const micPaused = Boolean(live && live.microphone.paused);
+
+  // Stop listening closes the microphone only; the listener, its assistants and their work carry on
+  const setMic = async (on) => {
+    setMicBusy(true);
+    try {
+      const reply = await fetch(`${BASE_URL}/mcbeak/listening`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }),
+      });
+      const body = await reply.json().catch(() => ({}));
+      setStopError(reply.ok ? null : body.error || body.message || "The microphone could not be switched from here.");
+    } catch {
+      setStopError("Guaardvark did not answer.");
+    } finally {
+      setMicBusy(false);
+    }
+  };
 
   const stopWork = async () => {
     try {
@@ -570,13 +590,30 @@ const LiveStage = ({ running, busy, canSwitch, onSwitch, version, switchError })
         </Box>
         {running && version && <Chip size="small" variant="outlined" label={`Mr. McBeak ${version}`} />}
         {working && (
-          <Tooltip describeChild title="Stops whoever is working and drops the questions waiting. Esc does the same.">
+          <Tooltip describeChild title="Stops whoever is working; what you said meanwhile is asked next. Esc does the same.">
             <Button variant="contained" color="error" startIcon={<StopIcon />} onClick={stopWork}>Stop work</Button>
           </Tooltip>
         )}
-        <Button variant={running ? "outlined" : "contained"} disabled={busy || !canSwitch} onClick={() => onSwitch(!running)}>
-          {running ? "Stop listening" : "Start listening"}
-        </Button>
+        {!running && (
+          <Button variant="contained" disabled={busy || !canSwitch} onClick={() => onSwitch(true)}>Start listening</Button>
+        )}
+        {running && (micOpen || !micPaused) && (
+          <Tooltip describeChild title="Closes the microphone. Mr. McBeak keeps running and work under way carries on.">
+            <span>
+              <Button variant="outlined" disabled={micBusy || !micOpen} onClick={() => setMic(false)}>Stop listening</Button>
+            </span>
+          </Tooltip>
+        )}
+        {running && micPaused && !micOpen && (
+          <Button variant="contained" disabled={micBusy} onClick={() => setMic(true)}>Start listening</Button>
+        )}
+        {running && (
+          <Tooltip describeChild title="Turns Mr. McBeak off: the microphone closes and any work its assistants are doing ends.">
+            <span>
+              <Button size="small" color="inherit" disabled={busy || !canSwitch} onClick={() => onSwitch(false)}>Turn off</Button>
+            </span>
+          </Tooltip>
+        )}
       </Box>
       {switchError && <Alert severity="error" sx={{ mx: 2, mb: 1 }}>{switchError}</Alert>}
       {stopError && <Alert severity="error" sx={{ mx: 2, mb: 1 }} onClose={() => setStopError(null)}>{stopError}</Alert>}

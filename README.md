@@ -232,7 +232,7 @@ mcbeak project "tighten the README" --lead Grok --group reviewers --rounds 1
   mid-thought it waits up to three seconds (`audio.turn_*`, `max_silence_ms`).
   On pipecat's real-speech English test clips it caught 96% of finished turns
   and called 4.6% of unfinished ones finished.
-- What you say while an assistant is working waits its turn. The work is not stopped; your words are asked next, and several things said to the same member while it works arrive as one question. Only an interrupt stops work under way (see Reliability and controls).
+- What you say while an assistant is working never stops the work. Claude Code takes your words in at its next step, mid-task; the other assistants get them as the next question, and several things said to the same member while it works arrive as one question. Only an interrupt stops work under way (see Reliability and controls).
 - A pause mid-sentence joins up: carry on within a few seconds (`audio.continuation_seconds`), before the reply has been spoken in full, and the whole sentence is asked again as one question. That restart happens only while nothing has been done yet. Once the member has started a command or opened a file, the rest of your sentence waits its turn like anything else. Claude Code reports when it starts using a tool; for the other assistants three seconds of work stand in for that.
 - Claude's replies start playing as soon as the first sentence is written
   (`system.speak_early`), while the rest is still arriving. One-sentence
@@ -443,7 +443,9 @@ Turns run one at a time, in the order you asked. Nothing you say stops work unde
 - run `mcbeak --interrupt` from any terminal, which is the command to bind to a desktop keyboard shortcut;
 - press Stop work, or Esc, on the Voice Team page in Guaardvark.
 
-An interrupt stops whoever is working and drops the questions that were waiting. The member is told, with its next question, that the work was stopped on purpose, so it does not pick it up again.
+An interrupt stops whoever is working. What you said while it worked is kept and asked next ("never mind" takes it back; "new conversation" drops it). The member is told, with its next question, that the work was stopped on purpose, so it does not pick it up again.
+
+Stop listening, on the Voice Team page, closes the microphone and nothing else: the assistants and their work carry on, and Start listening opens it again. Turn off ends Mr. McBeak and any work its assistants are doing.
 
 The other spoken controls: `go to sleep` quiets the voice and ends the follow-up window, and work under way carries on. `never mind` ("not you", "forget it") takes back your newest question: the last one waiting, or the one being worked on when none waits. `new conversation` ("start over") interrupts, resets the active assistant (all members for Team) and clears shared history. `repeat that` replays the last spoken reply without another model call. Talking over a reply quiets the rest of it; the work behind it finishes and the reply is still shown. A name on its own turns the attention to that member and stops nothing.
 
