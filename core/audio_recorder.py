@@ -54,6 +54,9 @@ class AudioRecorder:
         self.last_captured_at = None
         # (first speech, last speech) of the utterance being handled, monotonic seconds
         self.last_speech_span = None
+        # monotonic time the user last talked over a reply, so a short "okay" said
+        # over one can quiet it without becoming a question (mcbeak.py)
+        self.barged_at = None
         self.on_barge_in = on_barge_in
         self._interrupt = threading.Event()
         self._interrupt_worker = None
@@ -165,6 +168,7 @@ class AudioRecorder:
                 self._consecutive_speech_frames += 1
                 if self._consecutive_speech_frames >= 3:
                     logger.info("Barge-in detected! Stopping assistant speech.")
+                    self.barged_at = now
                     self._barge_active = True
                     self._audio_buffer = list(self._preroll)[:-1]
                     self._is_speaking = True

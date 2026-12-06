@@ -260,6 +260,12 @@ class Conversation:
                        "wasn't talking to you", "never mind", "nevermind", "forget it"),
         "new conversation": ("new conversation", "start a new conversation", "start over", "fresh start",
                              "forget this conversation"),
+        # Said over a reply: the point was taken, so the voice stops and nothing is
+        # asked (mcbeak.py checks it was said over a reply; said otherwise it is an
+        # ordinary answer, such as "okay" to a question)
+        "got it": ("okay", "ok", "okay okay", "got it", "gotcha", "alright", "all right", "understood", "i understand",
+                   "i see", "makes sense", "that makes sense", "cool", "sounds good", "fair enough", "yep", "yup",
+                   "mm hmm", "uh huh", "right", "i got it", "okay got it"),
         "repeat that": ("repeat that", "repeat", "say that again", "say it again", "come again",
                         "what did you say", "can you repeat that", "could you repeat that"),
     }
@@ -291,8 +297,8 @@ class Conversation:
 
     def control(self, prompt, target):
         command = self.control_command(prompt)
-        if command is None:
-            return False
+        if command is None or command == "got it":
+            return False   # "got it" is handled by the listener, which knows whether it was said over a reply
         if command == "stop":
             self.interrupt()
         elif command == "go to sleep":

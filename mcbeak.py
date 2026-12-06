@@ -1005,6 +1005,15 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
             if prompt and not use_tmux and team_by_voice(prompt, target):
                 return
 
+            heard_over = recorder.last_speech_span if recorder is not None else None
+            if Conversation.control_command(prompt) == "got it" and recorder is not None and recorder.barged_at \
+                    and heard_over and heard_over[0] - 1.5 <= recorder.barged_at <= (heard_over[1] or time.monotonic()):
+                # "Okay" said over a reply: the voice stops, nothing is asked, work carries on
+                conversation.hush()
+                logger.info(f"Quieted by {prompt!r} said over the reply; not asked")
+                show_note(f'"{prompt}" (reply quieted)')
+                live_feed.emit("control", name=shown_name, text=prompt)
+                return
             if conversation.control(prompt, target):
                 quiet["asleep"] = Conversation.control_command(prompt) == "go to sleep"
                 held.drop(target)
