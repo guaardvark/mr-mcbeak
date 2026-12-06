@@ -128,16 +128,22 @@ class SentenceFeed:
     # -- speaker side ------------------------------------------------------
     def sentences(self, context=None) -> Iterator[str]:
         """Sentences as they become ready; ends when the reply is complete,
-        muted, or the turn is cancelled. Starts after any sentences skip_ready() passed over."""
+        muted, or the turn is cancelled or quieted (talked over). Starts after
+        any sentences skip_ready() passed over."""
+        def stopped():
+            return context is not None and (context.cancelled.is_set()
+                                            or getattr(context, "hushed", None) is not None and context.hushed.is_set())
         with self._lock:
             i = self._taken
         while True:
             with self._lock:
                 while i >= len(self._out) and not self._done and not self._muted:
-                    if context is not None and context.cancelled.is_set():
+                    if stopped():
+                        # A quieted speaker ends here rather than taking (and dropping)
+                        # the next sentence a speaker started after it should say
                         return
                     self._lock.wait(0.1)
-                if self._muted or (context is not None and context.cancelled.is_set()):
+                if self._muted or stopped():
                     return
                 if i >= len(self._out):
                     return
