@@ -104,6 +104,9 @@ class BaseAdapter(ABC):
         self.model = config.get("model") or None
         self.readonly = str(config.get("permissions", "readonly")).lower() != "full"
         self.timeout = int(config.get("timeout_seconds", 120))
+        # Set by the dispatcher for one turn: step(kind, text) shows what the
+        # assistant is doing on the terminal panel (core/live_feed.py "step" events)
+        self.step_sink = None
         self.session_id: Optional[str] = None
         # True while the turn in hand is a part of a job the team is working on
         # (core/project.py), which may take many more steps than a spoken answer
@@ -273,6 +276,17 @@ class BaseAdapter(ABC):
         if proc.returncode != 0:
             self.last_error = ("".join(stderr_parts).strip() or f"exit code {proc.returncode}")[:200]
         return "".join(collected)
+
+    def step(self, kind: str, text: str):
+        """Report one step of the work under way: kind is "tool", "output",
+        "error", "text" or "note". Adapters that cannot see their assistant's
+        steps report nothing; the listener still shows what was asked and the reply."""
+        sink = self.step_sink
+        if sink and text:
+            try:
+                sink(kind, text)
+            except Exception as err:
+                logger.debug(f"[{self.name}] step not shown: {err}")
 
     def post_json(self, url: str, payload: dict, timeout: Optional[float] = None, context=None):
         """POST to a local or LAN service without holding up the conversation: the

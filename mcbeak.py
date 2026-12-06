@@ -636,6 +636,9 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
     load_voices(dispatcher.members())
     conversation = Conversation(state_mgr, tts, dispatcher, feed=live_feed)
     live["conversation"] = conversation
+    # The quiet check-in's state (check_in_if_quiet, below): when anything last
+    # happened, whether this quiet stretch was checked in on, and "go to sleep"
+    quiet = {"at": time.monotonic(), "checked": False, "asleep": False}
 
     def interrupt_all(how: str) -> bool:
         """Stop whoever is working and drop the questions waiting: the Escape
@@ -694,6 +697,12 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
 
     # Counts the replies given with the speaker's name in front, to vary how the name is said
     announced = itertools.count()
+
+    def steps_for(member: str, context):
+        """What `member` reports doing in this turn, for the terminal panel."""
+        name = display_names.get(member, member)
+        return lambda kind, text: live_feed.emit("step", member=member, name=name, kind=kind, text=text,
+                                                 turn=context.id)
 
     def speak_reply(member: str, reply: str, voice_file: str, speaker_id: int, announce: bool = False, context=None):
         if context and context.cancelled.is_set():
@@ -993,6 +1002,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 return
 
             if conversation.control(prompt, target):
+                quiet["asleep"] = Conversation.control_command(prompt) == "go to sleep"
                 held.drop(target)
                 show_note(f'"{prompt}"')
                 live_feed.emit("control", name=shown_name, text=prompt)
@@ -1177,7 +1187,8 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                             asked_at = time.monotonic()
                             result = dispatcher.dispatch(
                                 member, stop_note(member) + full, context=context,
-                                on_text=lambda piece: live_feed.typing(context.id, member, piece or ""))
+                                on_text=lambda piece: live_feed.typing(context.id, member, piece or ""),
+                                on_step=steps_for(member, context))
                             context.note_answer(member)
                             if not context.cancelled.is_set():
                                 pace[member] = time.monotonic() - asked_at
@@ -1258,7 +1269,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                                     start_speech()
                         response, voice_file, speaker_id = dispatcher.dispatch(
                             target, stop_note(target) + full_prompt, context=context,
-                            on_text=on_text if streams else None)
+                            on_text=on_text if streams else None, on_step=steps_for(target, context))
                         context.note_answer(target)
                         live_feed.ready(context.id, target, response)
                         stop_cue()
@@ -1291,6 +1302,7 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
                 finally:
                     stop_cue()
 
+            quiet["asleep"] = False
             conversation.submit(context, execute_turn, target=target, prompt=prompt, spoken_until=span[1],
                                 replaces=earlier)
 
@@ -1418,9 +1430,53 @@ def run_voice_daemon(config: dict, use_tmux: bool = False, config_path: str = "c
         if left and not joined:
             say(f"{spoken_list(left)} left the team.")
 
+    # After this many seconds with nobody speaking and nothing at work, the last
+    # assistant spoken to is asked once whether it has something worth saying (a
+    # question still waiting on the user, a result, a next step); it says it, or
+    # stays silent. Once per quiet stretch: only the user speaking starts another.
+    chime_after = max(0.0, float(system_cfg.get("chime_in_after_seconds", 0) or 0))
+
+    def check_in_if_quiet():
+        now = time.monotonic()
+        busy = conversation.busy_with() is not None or conversation.queued() or tts.is_playing
+        if recorder is not None and recorder.hearing:
+            quiet.update(at=now, checked=False)
+            return
+        if busy:
+            quiet["at"] = now
+            return
+        if quiet["checked"] or quiet["asleep"] or now - quiet["at"] < chime_after or not conversation.last_sent:
+            return
+        target = conversation.last_sent[0]
+        adapter = dispatcher.adapters.get(target)
+        if adapter is None or roster.is_group(target) or target in roster.benched:
+            return
+        quiet["checked"] = True
+        minutes = round(chime_after / 60, 1)
+        ask = (f"(Automatic check-in from {app_name(config)}, not the user: nobody has spoken for about "
+               f"{minutes:g} minutes and nothing is running. If there is something the user would want to "
+               "hear now, such as a question still waiting on them, a result that came in, or the next step, "
+               "say it in one or two short sentences. Otherwise reply with exactly: (nothing))")
+        logger.info(f"Quiet for {chime_after:.0f}s; checking in with {target}")
+
+        def check_in(ctx):
+            response, voice_file, speaker_id = dispatcher.dispatch(target, ask, context=ctx, on_step=steps_for(target, ctx))
+            said = (response or "").strip()
+            if ctx.cancelled.is_set() or not said or said.strip(".").lower().lstrip("(").startswith("nothing"):
+                logger.info(f"{target} had nothing to add after the quiet stretch")
+                return
+            if conversation.record_turn(target, "(checked in after a quiet stretch)", said, ctx):
+                speak_reply(target, said, voice_file, speaker_id, context=ctx)
+        conversation.submit(TurnContext(), check_in, target=target)
+
     stamp = team_stamp()
     while True:
         time.sleep(0.5)
+        if chime_after and not use_tmux:
+            try:
+                check_in_if_quiet()
+            except Exception:
+                logger.exception("Quiet check-in failed")
         now_stamp = team_stamp()
         if now_stamp != stamp and not use_tmux:
             stamp = now_stamp

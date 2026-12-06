@@ -218,6 +218,8 @@ class ClaudeAdapter(BaseAdapter):
                         self._turn["pending"].remove(echoed)
             self._track_tools(line, open_tools)
             self._note_work(line, context)
+            if self.step_sink:
+                self._report_steps(line)
             if handle:
                 try:
                     handle(line)
@@ -246,6 +248,55 @@ class ClaudeAdapter(BaseAdapter):
                         event["result"] = "\n\n".join(answered + [str(event.get("result") or "")])
                         return json.dumps(event)
                     return line
+
+    # How much of a tool's output the terminal panel shows
+    STEP_OUTPUT_LINES, STEP_OUTPUT_CHARS = 40, 4000
+
+    @staticmethod
+    def _tool_summary(name: str, args: dict) -> str:
+        """One line for a tool call, as a terminal would show it."""
+        if name == "Bash":
+            return f"$ {args.get('command', '')}"
+        for key in ("file_path", "notebook_path", "pattern", "url", "query", "description", "path"):
+            if args.get(key):
+                return f"{name} {args[key]}"
+        detail = json.dumps(args, ensure_ascii=False)
+        return f"{name} {detail[:200]}" if args else name
+
+    def _report_steps(self, line: str):
+        """Turn one stream-json line into terminal steps: each tool call, its
+        output, and the text Claude writes. Partial stream events are skipped;
+        the complete messages that follow them carry the same content."""
+        if not line.startswith("{") or '"stream_event"' in line[:40]:
+            return
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return
+        kind = event.get("type")
+        sub = "  " if event.get("parent_tool_use_id") else ""   # a subagent's own work, indented
+        content = (event.get("message") or {}).get("content")
+        if kind == "assistant" and isinstance(content, list):
+            for block in content:
+                if block.get("type") == "tool_use":
+                    self.step("tool", sub + self._tool_summary(block.get("name", "tool"), block.get("input") or {}))
+                elif block.get("type") == "text" and (block.get("text") or "").strip():
+                    self.step("text", sub + block["text"].strip())
+        elif kind == "user" and isinstance(content, list):
+            for block in content:
+                if block.get("type") != "tool_result":
+                    continue
+                out = block.get("content")
+                if isinstance(out, list):
+                    out = "\n".join(b.get("text", "") for b in out if isinstance(b, dict))
+                out = str(out or "").rstrip()
+                lines = out.splitlines()
+                if len(lines) > self.STEP_OUTPUT_LINES:
+                    out = "\n".join(lines[:self.STEP_OUTPUT_LINES]) + f"\n… {len(lines) - self.STEP_OUTPUT_LINES} more lines"
+                if len(out) > self.STEP_OUTPUT_CHARS:
+                    out = out[:self.STEP_OUTPUT_CHARS] + " …"
+                self.step("error" if block.get("is_error") else "output",
+                          "\n".join(sub + l for l in (out or "(no output)").splitlines()))
 
     @staticmethod
     def _track_tools(line: str, open_tools: set):

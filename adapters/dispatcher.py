@@ -136,7 +136,8 @@ class AdapterDispatcher:
         return adapter.execute(prompt, cwd=cwd, context=context)
 
     def dispatch(self, target_id: str, prompt: str, cwd: Optional[str] = None, context=None,
-                 on_text=None, timeout: Optional[int] = None, job: bool = False) -> Tuple[str, str, int]:
+                 on_text=None, timeout: Optional[int] = None, job: bool = False,
+                 on_step=None) -> Tuple[str, str, int]:
         """
         Execute prompt against target adapter.
         Returns: (response_text, voice_file, speaker_id)
@@ -162,6 +163,7 @@ class AdapterDispatcher:
             if timeout:
                 adapter.timeout = int(timeout)
             adapter.on_job = bool(job)
+            adapter.step_sink = on_step
             try:
                 response = self._run(adapter, prompt, cwd, context, on_text)
                 if restored and adapter.last_error and not account_problem(adapter.last_error) \
@@ -172,7 +174,7 @@ class AdapterDispatcher:
                     adapter.reset_session()
                     response = self._run(adapter, prompt, cwd, context, on_text)
             finally:
-                adapter.timeout, adapter.on_job = usual, False
+                adapter.timeout, adapter.on_job, adapter.step_sink = usual, False, None
             if self.sessions and not adapter.last_error:
                 self.sessions.save(adapter.member_key, adapter)
         if context:

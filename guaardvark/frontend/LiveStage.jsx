@@ -12,8 +12,9 @@ import { BASE_URL } from "@/api/apiClient";
 const POLL_MS = 250;
 const IDLE_POLL_MS = 2000;
 const KEEP_EVENTS = 200;
+const KEEP_STEPS = 1500;
 // One colour per member, by place on the team, so a voice keeps its colour all session.
-const COLOURS = ["#6ea8fe", "#ff9f6b", "#4fd1a1", "#e58bd8", "#f2c94c", "#5fd0e6", "#ff7a8a", "#a78bfa"];
+export const COLOURS = ["#6ea8fe", "#ff9f6b", "#4fd1a1", "#e58bd8", "#f2c94c", "#5fd0e6", "#ff7a8a", "#a78bfa"];
 // A frame this loud fills the meter; speech at the desk microphone measured about 0.1.
 const FULL_LEVEL = 0.12;
 
@@ -30,9 +31,12 @@ const calm = { "@media (prefers-reduced-motion: reduce)": { animation: "none" } 
  * asking several times a second queued behind the app's other requests, seconds behind the voice.
  * A server without the stream is polled instead.
  */
-const useLive = () => {
+export const useLive = ({ steps: withSteps = false } = {}) => {
   const [doc, setDoc] = useState(null);
   const [events, setEvents] = useState([]);
+  // "step" events (each command, its output, the text written) are the terminal
+  // panel's, kept apart so they do not push the conversation out of KEEP_EVENTS
+  const [steps, setSteps] = useState([]);
   const [problem, setProblem] = useState(null);
   const cursor = useRef({ started: null, seq: 0 });
 
@@ -59,12 +63,18 @@ const useLive = () => {
         // A restarted listener numbers its events from one again.
         cursor.current = { started: live.started, seq: 0 };
         setEvents([]);
+        setSteps([]);
         if (partial) fresh = [];   // the next request starts from its beginning
       }
       fresh = fresh.filter((e) => e.seq > cursor.current.seq);
       if (fresh.length) {
         cursor.current.seq = fresh[fresh.length - 1].seq;
-        setEvents((have) => [...have, ...fresh].slice(-KEEP_EVENTS));
+        const said = fresh.filter((e) => e.type !== "step");
+        if (said.length) setEvents((have) => [...have, ...said].slice(-KEEP_EVENTS));
+        if (withSteps) {
+          const done = fresh.filter((e) => e.type === "step");
+          if (done.length) setSteps((have) => [...have, ...done].slice(-KEEP_STEPS));
+        }
       }
       setDoc(live);
       return true;
@@ -117,7 +127,7 @@ const useLive = () => {
     };
   }, []);
 
-  return { doc, events, problem };
+  return { doc, events, steps, problem };
 };
 
 const initials = (name) => (name || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
@@ -434,7 +444,7 @@ const Transcript = ({ events, doc, colourOf }) => {
         }
         if (e.type === "control") return <Note key={e.seq}>You said "{e.text}"</Note>;
         if (e.type === "interrupted") return <Note key={e.seq}>Interrupted</Note>;
-        if (e.type === "stopped") return <Note key={e.seq}>Stopped by {e.how}; anything waiting was dropped</Note>;
+        if (e.type === "stopped") return <Note key={e.seq}>Stopped by {e.how}; anything said while it worked is asked next</Note>;
         if (e.type === "job") {
           if (e.stage === "started") return <Note key={e.seq}>The team is working on this together. {e.lead_name} leads.</Note>;
           if (e.stage === "handed_in") {

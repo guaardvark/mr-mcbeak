@@ -15,6 +15,9 @@ system:
   speak_early: true                # Claude: speak the first sentence while the rest is still being written
   spoken_sentences: 3              # How many sentences of a reply are read out (the whole reply is shown on
                                    # screen); 0 reads all of it. "Stop" or talking over it cuts it short.
+  chime_in_after_seconds: 0        # After this long with nobody speaking and nothing at work, the assistant
+                                   # last spoken to may say something worth hearing (a question waiting on
+                                   # you, a result); once per quiet stretch. 0 = never
   shared_transcript_turns: 6       # How many recent turns of the others each assistant is shown
   remember_conversations: true     # Each assistant carries on its last conversation after a restart (only the
                                    # CLI's conversation id is saved, in ~/.local/state/mcbeak/sessions.json)

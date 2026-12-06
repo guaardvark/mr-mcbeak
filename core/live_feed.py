@@ -6,8 +6,10 @@ status port was asked for and answers on 127.0.0.1.
 
 Two parts:
 
-- events: a short numbered history (what was asked, each reply, notes). A
-  reader passes the last number it saw and gets what came after.
+- events: a short numbered history (what was asked, each reply, notes, and
+  "step" events: each command, its output and the text an assistant writes,
+  for the terminal panel). A reader passes the last number it saw and gets
+  what came after.
 - members: each team member's state in the turn under way (thinking, ready,
   speaking), the reply text so far and the sentence being spoken.
 
@@ -22,7 +24,9 @@ IDLE, THINKING, READY, SPEAKING = "idle", "thinking", "ready", "speaking"
 
 
 class LiveFeed:
-    def __init__(self, keep: int = 300):
+    # Enough for the conversation and the terminal panel's steps (each tool call,
+    # its output and each piece of text is one event)
+    def __init__(self, keep: int = 2000):
         self._lock = threading.Lock()
         self._events: deque = deque(maxlen=keep)
         self._seq = 0
