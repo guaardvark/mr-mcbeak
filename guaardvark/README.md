@@ -2,15 +2,14 @@
 
 This folder is a Guaardvark extension. Linked into a Guaardvark install it adds:
 
-- a **Mr. McBeak** card on the Plugins page. Its switch starts and stops the
-  listener, so it opens and closes this machine's microphone. The card is off
-  until you switch it on.
-- a **Voice Team** page (sidebar, under Voice). The top of it is the
+- a **Mr. McBeak** card on the Plugins page. Turning it on starts the listener and turning it off stops it, so it opens and closes this machine's microphone. The card is off until you turn it on.
+- a **Voice Team** page (sidebar, under Agents). The top of it is the
   conversation as it happens: the microphone's level, a card per member that
   shows who is thinking and who is speaking, the sentence being spoken, and
   what you asked and each reply, written out as it arrives for the assistants
   that stream. When the team works on a job together it also shows who leads,
-  each member's part and how far it is, the work handed in and the result. Questions waiting their turn are listed, and a Stop work button (or Esc) stops whoever is working. Below it: who is on the team with each member's kind and permissions, a voice to choose for each member with a button to hear it first, adding and removing members, and the settings file.
+  each member's part and how far it is, the work handed in and the result. Questions waiting their turn are listed, and a Stop work button (or Esc) stops whoever is working.
+- a **Voice Team** tab in Guaardvark's Voice Settings dialog (Settings, Voice chat, or the page's Team and settings button): who is on the team with each member's kind and permissions, a voice to choose for each member with a button to hear it first, adding and removing members, and the settings file. On a Guaardvark from before that dialog took extension tabs, these stay at the bottom of the Voice Team page.
 - `/api/mcbeak` in the Guaardvark server, which the page uses.
 
 Mr. McBeak still runs on its own from the same checkout. Nothing here changes
@@ -29,7 +28,7 @@ Mr. McBeak still runs on its own from the same checkout. Nothing here changes
 3. Restart Guaardvark from its own folder: `./stop.sh`, then `./start.sh`.
    The server loads the extension when it starts, and `start.sh` rebuilds the
    web UI with the new page.
-4. Open Plugins and switch **Mr. McBeak** on, or open **Voice Team** and press
+4. Open Plugins and turn **Mr. McBeak** on, or open **Voice Team** and press
    **Start listening**.
 
 If a copy is already listening in a terminal, stop it first (`mcbeak --stop`);
@@ -44,7 +43,7 @@ only one copy can hold the microphone.
 | `plugin/scripts/stop.sh` | Stops that listener and checks it is gone; a copy run in a terminal is left alone |
 | `api/mcbeak_api.py` | `GET /api/mcbeak/status`, `/api/mcbeak/live` and `/api/mcbeak/live/stream`, `GET` and `PUT` `/api/mcbeak/team` and `/api/mcbeak/settings`, `GET /api/mcbeak/voice-sample`, `POST /api/mcbeak/interrupt` |
 | `bridge.py` | Reads and writes the two files and speaks a voice sample for the API, in its own process with Mr. McBeak's Python |
-| `frontend/` | The Voice Team page |
+| `frontend/` | The Voice Team page and the Voice Team tab of Voice Settings |
 
 The page edits `~/.config/mcbeak/team.yaml`, the file `mcbeak team add` writes,
 and `~/.config/mcbeak/settings.yaml`. A team change goes through the same
